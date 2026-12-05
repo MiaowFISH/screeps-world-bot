@@ -1,6 +1,7 @@
 import { collectBlockingConstructionSiteKeys, collectRoadKeys, findTerrainMasks, straightenPath } from "../utils/path.js";
 import { nextBlueprintAction, ROOM_BLUEPRINTS, type BlueprintSite, type RoomBlueprint } from "./blueprints.js";
 import { buildLayoutKeySet, diamondLattice, isAdjacentToKeySet, isWithinDistance, mergeCorridorPaths, nodePairs, type LayoutPath } from "./layout.js";
+import { nextRcl4Action } from "./rcl4Construction.js";
 import { findBlockingStructures, type RoomState } from "./roomState.js";
 
 /** 纯函数使用的坐标；与 RoomPosition 解耦，便于单测。 */
@@ -931,6 +932,21 @@ export function planConstruction(state: RoomState): void {
   const spawn = state.spawns[0];
   const controller = state.room.controller;
   if (!spawn) return;
+  const migration = state.logistics?.rcl4Action ?? nextRcl4Action(state);
+  if (migration) {
+    if (migration.kind === "build") {
+      tryCreate(state.room, [migration], migration.type);
+    } else if (migration.kind === "remove") {
+      const result = migration.site.remove();
+      if (result !== OK) console.log(`[blueprint] ${state.room.name} remove ${migration.site.id} failed: ${result}`);
+    } else if (migration.kind === "retire" && state.hostiles.length === 0) {
+      const result = migration.structure.destroy();
+      if (result !== OK) console.log(`[blueprint] ${state.room.name} retire ${migration.structure.id} failed: ${result}`);
+    } else if (migration.kind === "complete") {
+      planStructureTargets(state, spawn, controller, targets, ["tower"]);
+    }
+    return;
+  }
   // 固定蓝图优先：即使房间设置了 manualLayout，也按蓝图补建/清理。
   const blueprint = ROOM_BLUEPRINTS[state.room.name];
   if (blueprint) {

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { ROOM_BLUEPRINTS, type RoomBlueprint } from "../src/room/blueprints";
 import { planConstruction } from "../src/room/build";
 import { diamondLattice } from "../src/room/layout";
+import { RCL4_EXTENSIONS } from "../src/room/rcl4Layout";
 import type { RoomState } from "../src/room/roomState";
 
 type CreateSiteMock = Mock<(x: number, y: number, structureType: string) => number>;
@@ -420,7 +421,7 @@ describe("planConstruction 蓝图完成后的 tower/storage 维护", () => {
     expect(room.createConstructionSite).not.toHaveBeenCalled();
   });
 
-  it("RCL4 已有 tower 时按 STORAGE_TARGETS 规划 storage 工地", () => {
+  it("RCL4 优先铺剩余 Extension，完成后按 RAW 规划 Storage", () => {
     const tower = structure(STRUCTURE_TOWER, 22, 25, "bp4-tower");
     const structures = blueprintStructures("bp4", [tower]);
     const room = makeRoom("E28S57", structures);
@@ -429,7 +430,36 @@ describe("planConstruction 蓝图完成后的 tower/storage 维护", () => {
 
     planConstruction(state);
 
-    expect(createdTypes(room)).toEqual([STRUCTURE_STORAGE]);
+    expect(createdTypes(room)).toEqual([STRUCTURE_EXTENSION]);
+
+    const rawExtensions = RCL4_EXTENSIONS.map(({ x, y }) => structure(STRUCTURE_EXTENSION, x, y));
+    planConstruction(makeState(room, [...rawExtensions, tower]));
+    expect(room.createConstructionSite).toHaveBeenLastCalledWith(29, 33, STRUCTURE_STORAGE);
+  });
+
+  it("RCL4 取消旧 Storage 工地，替换 Extension 时每次只腾一个名额", () => {
+    const extensions = RCL4_EXTENSIONS.slice(0, 18).map(({ x, y }) => structure(STRUCTURE_EXTENSION, x, y));
+    const firstRetired = { ...structure(STRUCTURE_EXTENSION, 28, 29), destroy: vi.fn<() => number>(() => OK) };
+    const secondRetired = { ...structure(STRUCTURE_EXTENSION, 29, 30), destroy: vi.fn<() => number>(() => OK) };
+    const structures = [...extensions, firstRetired, secondRetired];
+    const room = makeRoom("E28S57", structures);
+    room.controller.level = 4;
+    const oldStorage = site(STRUCTURE_STORAGE, 25, 32);
+
+    planConstruction(makeState(room, structures, [oldStorage]));
+    expect(oldStorage.remove).toHaveBeenCalledOnce();
+    expect(firstRetired.destroy).not.toHaveBeenCalled();
+
+    planConstruction(makeState(room, structures));
+    expect(firstRetired.destroy).toHaveBeenCalledOnce();
+    expect(secondRetired.destroy).not.toHaveBeenCalled();
+
+    planConstruction(makeState(room, [...extensions, secondRetired]));
+    expect(room.createConstructionSite).toHaveBeenLastCalledWith(32, 33, STRUCTURE_EXTENSION);
+    room.createConstructionSite.mockClear();
+    planConstruction(makeState(room, [...extensions, secondRetired], [site(STRUCTURE_EXTENSION, 32, 33)]));
+    expect(secondRetired.destroy).not.toHaveBeenCalled();
+    expect(room.createConstructionSite).not.toHaveBeenCalled();
   });
 
   it("蓝图仍有工地待建时不规划 tower", () => {

@@ -60,6 +60,8 @@ declare global {
     spawnWaitSince?: number;
     /** true 时 planConstruction 完全跳过：布局由玩家手动规划。 */
     manualLayout?: boolean;
+    /** RAW 首次迁移完成后，日常修复道路不再暂停升级。 */
+    rcl4LayoutComplete?: true;
   }
 
   interface Memory {
@@ -73,6 +75,10 @@ declare global {
     role?: string;
     logisticsJob?: LogisticsJob;
     logisticsMine?: MineJob;
+    /** 短驳装货时的矿点，决定本车用哪个 Storage 卸货位。 */
+    logisticsCargoMine?: MineJob;
+    /** 长驳已从第一只箱取货，下一 tick 继续在北侧补满。 */
+    controllerLoading?: boolean;
     /** 长驳上次卸货时间和最近一次连续运输的耗时。 */
     controllerDeliveryAt?: number;
     controllerRoundTrip?: number;
@@ -89,6 +95,8 @@ declare global {
     energyWaitTicks?: number;
     /** upgrader 装填标记：true 表示还没装满、不出发；装满后为 false。 */
     filling?: boolean;
+    /** 固定施工格，在同一格仍能施工时沿用。 */
+    builderStation?: { x: number; y: number };
     /** 移动卡住检测；到达目标或换目标后由移动代码清理。 */
     stuck?: StuckMemory;
   }

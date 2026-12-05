@@ -2,7 +2,7 @@ import type { Coord } from "./build.js";
 
 export type MineJob = "mine-east" | "mine-west";
 export type UpgradeJob = "upgrade-west" | "upgrade-east";
-export type LogisticsJob = MineJob | UpgradeJob | "controller-carrier" | "mine-carrier" | "tower-carrier";
+export type LogisticsJob = MineJob | UpgradeJob | "controller-carrier" | "mine-carrier" | "tower-carrier" | "recovery-carrier";
 
 interface MineLayout {
   source: Coord;
@@ -68,3 +68,7 @@ export function selectLongLoad(layout: LogisticsLayout, roads: ReadonlyArray<{ p
 export const LOGISTICS_LAYOUTS: Readonly<Partial<Record<string, LogisticsLayout>>> = { E28S57: E28S57_LOGISTICS };
 export const MINE_JOBS: readonly MineJob[] = ["mine-east", "mine-west"];
 export const UPGRADE_JOBS: readonly UpgradeJob[] = ["upgrade-west", "upgrade-east"];
+
+export function sameTile(first: Coord, second: Coord): boolean {
+  return first.x === second.x && first.y === second.y;
+}

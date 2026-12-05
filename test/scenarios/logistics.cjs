@@ -74,8 +74,8 @@ function findBox(objects, x, y) {
   return Object.values(objects).find((object) => object.type === "container" && object.x === x && object.y === y);
 }
 
-async function run(roomObjects, memory, ticks, inspect) {
-  let userMemory = { userId, data: JSON.stringify({ creeps: memory }) };
+async function run(roomObjects, memory, ticks, inspect, roomMemory = {}) {
+  let userMemory = { userId, data: JSON.stringify({ creeps: memory, rooms: { [room]: roomMemory } }) };
   const codeTimestamp = 1;
   await vm.create({ userId, staticTerrainData: { buffer: terrainBuffer, roomOffsets: { [room]: 0 } }, staticTerrainDataSize: 2500, codeTimestamp });
   const { start } = vm.get(userId);
@@ -356,6 +356,268 @@ async function checkBaseMaintenance() {
   console.log("base-maintenance: Builder repaired from its base stand");
 }
 
+async function checkRcl4Migration(careNeeded) {
+  const objects = {
+    ...fixture(),
+    builder: creep("builder", 31, 32, builderBody, 100),
+    long: creep("long", 26, 15, longBody, 400),
+    short: creep("short", 32, 33, longBody, 0),
+    westUp: creep("westUp", 24, 13, upgraderBody, 10),
+    eastUp: creep("eastUp", 25, 13, upgraderBody, 10),
+    rawExtension: { ...site("extension", 32, 33, 0), progressTotal: 3000 },
+    partlyBuiltRoad: site("road", 32, 32, 250),
+  };
+  Object.assign(objects.controller, { level: 4, progress: 0, downgradeTime: careNeeded ? 1100 : 10100 });
+  const memory = {
+    builder: { role: "Builder", room },
+    long: { role: "Carrier", room, logisticsJob: "controller-carrier" },
+    short: { role: "Carrier", room, logisticsJob: "mine-carrier" },
+    westUp: { role: "Upgrader", room, logisticsJob: "upgrade-west" },
+    eastUp: { role: "Upgrader", room, logisticsJob: "upgrade-east" },
+  };
+  await run(objects, memory, 3, (tick, intents) => {
+    assert.ok(!intents.eastUp?.upgradeController, "迁移期间只允许一名 Upgrader 工作");
+    assert.equal(!!intents.westUp?.upgradeController, careNeeded, "按降级计时决定是否升级");
+    if (tick > 0) assert.equal(intents.builder?.build?.id, "rawExtension", "短驳让位后优先建 Extension，哪怕道路接近完工");
+    assert.equal(objects.partlyBuiltRoad.progress, 250);
+    assert.equal(objects.rawExtension.progress, tick * 15);
+    if (tick === 0) {
+      assert.deepEqual([objects.short.x, objects.short.y], [33, 33], "短驳让出 RAW 的 Extension 格");
+      assert.equal(objects.feed.store.energy, careNeeded ? 50 : 0, "保底补给最多 50 energy");
+    }
+  });
+}
+
+function rcl4SupplyFixture(northEnergy, hubEnergy) {
+  const objects = {
+    ...fixture(),
+    north: container(30, 31, northEnergy),
+    storage: { ...productionStructure("storage", 29, 33, 1000), storeCapacity: 1000000 },
+  };
+  delete objects.storage.storeCapacityResource;
+  objects.controller.level = 4;
+  objects.feed.store.energy = 500;
+  objects.hub.store.energy = hubEnergy;
+  for (let y = 27; y <= 31; y += 1) objects[`diagonal${y}`] = { type: "road", x: y, y, hits: 5000, hitsMax: 5000 };
+  return objects;
+}
+
+async function checkRcl4Supply() {
+  const alternatives = [
+    { north: 400, hub: 200, dock: [30, 30], targets: ["north"] },
+    { north: 150, hub: 450, dock: [31, 31], targets: ["north", "hub"] },
+    { north: 80, hub: 300, dock: [30, 32], targets: ["storage"] },
+  ];
+  for (const { north, hub, dock, targets } of alternatives) {
+    const objects = rcl4SupplyFixture(north, hub);
+    objects.long = creep("long", ...dock, longBody, 0);
+    const memory = { long: { role: "Carrier", room, logisticsJob: "controller-carrier" } };
+    await run(
+      objects,
+      memory,
+      targets.length,
+      (tick, intents) => {
+        assert.equal(intents.long?.withdraw?.id, targets[tick], `长驳在 ${dock} 的取货来源`);
+        if (tick === targets.length - 1) assert.equal(objects.long.store.energy, 400);
+      },
+      { rcl4LayoutComplete: true },
+    );
+  }
+
+  const objects = rcl4SupplyFixture(400, 800);
+  objects.newExtension = productionStructure("extension", 27, 34, 50);
+  objects.newExtension.store.energy = 0;
+  objects.short = creep("short", 28, 34, longBody, 200);
+  const memory = { short: { role: "Carrier", room, logisticsJob: "mine-carrier", logisticsCargoMine: "mine-west" } };
+  await run(
+    objects,
+    memory,
+    2,
+    (tick, intents) => {
+      assert.equal(intents.short?.transfer?.id, tick === 0 ? "newExtension" : "storage");
+      assert.equal(objects.newExtension.store.energy, 50);
+    },
+    { rcl4LayoutComplete: true },
+  );
+}
+
+async function checkRcl4Recovery() {
+  const recoveryBody = [...Array.from({ length: 6 }, () => "carry"), ...Array.from({ length: 6 }, () => "move")];
+  const objects = {
+    ...fixture(),
+    westBox: container(30, 39, 1000),
+    eastBox: container(35, 38, 1000),
+    westMiner: creep("westMiner", 30, 39, upgraderBody, 0),
+    eastMiner: creep("eastMiner", 35, 38, upgraderBody, 0),
+    short: creep("short", 35, 37, longBody, 0),
+    builder: creep("builder", 25, 33, builderBody, 0),
+    helper: creep("helper", 24, 32, builderBody, 0),
+    westUp: creep("westUp", 24, 13, upgraderBody, 0),
+    recovery: creep("recovery", 26, 32, recoveryBody, 0),
+    pile: { type: "energy", resourceType: "energy", x: 25, y: 32, energy: 7554 },
+    extension: { ...site("extension", 25, 32, 0), progressTotal: 3000 },
+  };
+  Object.assign(objects.controller, { level: 4, downgradeTime: 10100 });
+  objects.spawn.store.energy = 250;
+  const memory = {
+    westMiner: { role: "Harvester", room, logisticsJob: "mine-west" },
+    eastMiner: { role: "Harvester", room, logisticsJob: "mine-east" },
+    short: { role: "Carrier", room, logisticsJob: "mine-carrier" },
+    builder: { role: "Builder", room },
+    helper: { role: "Builder", room },
+    westUp: { role: "Upgrader", room, logisticsJob: "upgrade-west" },
+    recovery: { role: "Carrier", room, logisticsJob: "recovery-carrier" },
+  };
+  await run(objects, memory, 2, (tick, intents) => {
+    if (tick === 0) {
+      for (const name of ["builder", "helper", "recovery"]) assert.equal(intents[name]?.pickup?.id, "pile");
+      assert.equal(objects.pile.energy, 7054, "三名 creep 从同一堆能量同时取货");
+      assert.equal(intents.spawn?.createCreep, undefined, "有一名回收 Carrier 时不再增派");
+      objects.pile.energy = 1000;
+    } else {
+      assert.equal(objects.extension.progress, 30, "两名 Builder 同 tick 建造 RAW Extension");
+      assert.equal(intents.recovery?.transfer?.id, "spawn", "抢救能量优先补 Spawn");
+      assert.equal(intents.spawn?.createCreep, undefined, "余量低时停止追加施工与运输人手");
+    }
+  });
+}
+
+async function checkMigrationStaffing() {
+  const objects = {
+    ...fixture(),
+    westBox: container(30, 39, 1994),
+    eastBox: container(35, 38, 1998),
+    westMiner: creep("westMiner", 30, 39, upgraderBody, 0),
+    eastMiner: creep("eastMiner", 35, 38, upgraderBody, 0),
+    short: creep("short", 35, 37, longBody, 0),
+    long: creep("long", 26, 15, longBody, 0),
+    westUp: creep("westUp", 24, 13, upgraderBody, 45),
+    builder: creep("builder", 31, 32, builderBody, 90),
+    loadedRecovery: creep("loadedRecovery", 30, 31, longBody, 30),
+    emptyRecovery: creep("emptyRecovery", 26, 32, longBody, 0),
+    tomb: { type: "tombstone", x: 25, y: 32, store: { energy: 291 }, deathTime: 100, decayTime: 200 },
+    extension: { ...site("extension", 32, 33, 950), progressTotal: 3000 },
+  };
+  Object.assign(objects.controller, { level: 4, downgradeTime: 40100 });
+  objects.hub.store.energy = 2000;
+  objects.feed.store.energy = 520;
+  const memory = {
+    westMiner: { role: "Harvester", room, logisticsJob: "mine-west" },
+    eastMiner: { role: "Harvester", room, logisticsJob: "mine-east" },
+    short: { role: "Carrier", room, logisticsJob: "mine-carrier" },
+    long: { role: "Carrier", room, logisticsJob: "controller-carrier" },
+    westUp: { role: "Upgrader", room, logisticsJob: "upgrade-west" },
+    builder: { role: "Builder", room },
+    loadedRecovery: { role: "Carrier", room, logisticsJob: "recovery-carrier" },
+    emptyRecovery: { role: "Carrier", room, logisticsJob: "recovery-carrier" },
+  };
+  await run(objects, memory, 3, (tick, intents, snapshot) => {
+    const order = intents.spawn?.createCreep;
+    assert.equal(snapshot.creeps[order?.name]?.role, "Builder", "无大堆掉落也应补第二名 Builder");
+    assert.deepEqual(order.body, ["work", "work", "work", "work", "work", "carry", "move"]);
+    if (tick === 0) {
+      assert.equal(intents.loadedRecovery?.transfer?.id, "builder", "中央箱满时先把余货交给 Builder");
+      assert.ok(!intents.emptyRecovery?.withdraw, "空载退场时将墓碑留给常规运输");
+    }
+    if (tick === 2) assert.equal(objects.loadedRecovery.store.energy, 0, "回收员交完货再退场");
+  });
+}
+
+async function checkCarrierSupport() {
+  const objects = rcl4SupplyFixture(400, 800);
+  objects.long = creep("long", 26, 32, longBody, 0);
+  objects.short = creep("short", 26, 31, longBody, 0);
+  objects.pile = { type: "energy", resourceType: "energy", x: 25, y: 32, energy: 184 };
+  objects.tomb = { type: "tombstone", x: 25, y: 31, store: { energy: 45 }, deathTime: 100, decayTime: 200 };
+  objects.nearExtension = productionStructure("extension", 26, 33, 50);
+  objects.nearExtension.store.energy = 0;
+  objects.feed.store.energy = 1000;
+  const memory = {
+    long: { role: "Carrier", room, logisticsJob: "controller-carrier" },
+    short: { role: "Carrier", room, logisticsJob: "mine-carrier" },
+  };
+  let delivered = false;
+  await run(
+    objects,
+    memory,
+    31,
+    (tick, intents) => {
+      if (tick === 0) {
+        assert.equal(intents.long?.pickup?.id, "pile");
+        assert.equal(intents.short?.withdraw?.id, "tomb", "另一个 Carrier 回收不足 50 的墓碑能量");
+        assert.equal(objects.short.store.energy, 45);
+      } else if (tick === 1) {
+        assert.equal(intents.long?.transfer?.id, "nearExtension");
+        assert.equal(objects.nearExtension.store.energy, 50);
+        objects.feed.store.energy = 100;
+      } else if (intents.long?.transfer?.id === "feed") delivered = true;
+    },
+    { rcl4LayoutComplete: true },
+  );
+  assert.ok(delivered, "控制器重新缺能时长驳恢复配送");
+
+  const supply = rcl4SupplyFixture(400, 700);
+  supply.long = creep("long", 30, 32, longBody, 0);
+  supply.feed.store.energy = 1000;
+  supply.nearExtension = productionStructure("extension", 30, 33, 50);
+  supply.nearExtension.store.energy = 0;
+  await run(
+    supply,
+    { long: memory.long },
+    2,
+    (tick, intents) => {
+      if (tick === 0) {
+        assert.equal(intents.long?.withdraw?.id, "hub");
+        assert.equal(supply.long.store.energy, 50, "只从中央箱取够补 Extension 的能量");
+      } else assert.equal(supply.nearExtension.store.energy, 50);
+    },
+    { rcl4LayoutComplete: true },
+  );
+
+  const minerals = rcl4SupplyFixture(400, 800);
+  minerals.long = creep("long", 28, 32, longBody, 0);
+  minerals.feed.store.energy = 1000;
+  minerals.pile = { type: "energy", resourceType: "H", x: 28, y: 31, H: 37 };
+  await run(
+    minerals,
+    { long: memory.long },
+    2,
+    (tick, intents) => {
+      if (tick === 0) assert.equal(intents.long?.pickup?.id, "pile");
+      else assert.equal(minerals.storage.store.H, 37, "非能量掉落送入 Storage");
+    },
+    { rcl4LayoutComplete: true },
+  );
+}
+
+async function checkStationaryBuilder() {
+  const body = ["work", "work", "work", "work", "work", "carry", "move"];
+  const core = rcl4SupplyFixture(400, 800);
+  core.builder = creep("builder", 31, 32, body, 0);
+  core.helper = creep("helper", 32, 31, body, 0);
+  core.extension = { ...site("extension", 32, 33, 0), progressTotal: 3000 };
+  const builders = { builder: { role: "Builder", room }, helper: { role: "Builder", room } };
+  await run(core, builders, 4, (tick, intents) => {
+    for (const name of Object.keys(builders)) {
+      assert.equal(intents[name]?.move, undefined, "靠箱的单 MOVE Builder 始终原地施工");
+      if (tick === 0) assert.equal(intents[name]?.withdraw?.id, "hub");
+    }
+    if (tick > 0) assert.equal(core.extension.progress, tick * 50, "没有掉落时两名 Builder 也能在不同工位持续施工");
+  });
+
+  const outpost = rcl4SupplyFixture(400, 800);
+  outpost.builder = creep("builder", 25, 33, body, 0);
+  outpost.long = creep("long", 24, 33, longBody, 300);
+  outpost.extension = { ...site("extension", 25, 32, 0), progressTotal: 3000 };
+  const memory = { builder: { role: "Builder", room }, long: { role: "Carrier", room, logisticsJob: "controller-carrier" } };
+  await run(outpost, memory, 5, (tick, intents) => {
+    assert.equal(intents.builder?.move, undefined, "缺箱的单 MOVE Builder 留在工位等 Carrier");
+    assert.equal(intents.long?.move, undefined, "Carrier 连续在工位旁补给");
+    assert.equal(outpost.extension.progress, tick * 25);
+    if (tick === 0 || tick > 1) assert.equal(intents.long?.transfer?.id, "builder");
+  });
+}
+
 async function main() {
   pathfinder.init(nativePathfinder, [{ room, terrain }]);
   const scenario = process.argv[3];
@@ -379,6 +641,25 @@ async function main() {
   if (!scenario || scenario === "idle-builder") await checkIdleBuilder();
   if (!scenario || scenario === "remote-maintenance") await checkIdleBuilder(true);
   if (!scenario || scenario === "base-maintenance") await checkBaseMaintenance();
+  if (!scenario || scenario === "rcl4-migration") {
+    await checkRcl4Migration(false);
+    await checkRcl4Migration(true);
+    await checkRcl4Supply();
+    console.log("rcl4-migration: extension priority, parking, controller upkeep and all three loading docks verified");
+  }
+  if (!scenario || scenario === "rcl4-recovery") {
+    await checkRcl4Recovery();
+    await checkMigrationStaffing();
+    console.log("rcl4-recovery: concurrent pickup, building, spawn refill and staffing limit verified");
+  }
+  if (!scenario || scenario === "carrier-support") {
+    await checkCarrierSupport();
+    console.log("carrier-support: distinct salvage targets, mineral storage, extension refill and controller return verified");
+  }
+  if (!scenario || scenario === "stationary-builder") {
+    await checkStationaryBuilder();
+    console.log("stationary-builder: one MOVE, container refill and repeat carrier delivery verified");
+  }
 }
 
 main();

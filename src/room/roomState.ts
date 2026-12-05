@@ -21,6 +21,8 @@ export interface RoomState {
   roads?: StructureRoad[];
   /** 本房掉落的能量（已按 MIN_PICKUP_ENERGY 过滤），harvester 空手时顺路拾取。 */
   droppedEnergy: Resource[];
+  /** 回收运输使用全部掉落，包含少量能量与矿物。 */
+  droppedResources?: Resource[];
   /** 本房墓碑；harvester 空手且附近有能量时顺路取走。 */
   tombstones: Tombstone[];
   /** tower 维修候选：本房所有受损结构（含 road/container/wall），与原逻辑一致。 */
@@ -137,9 +139,8 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
   const allStructures = room.find(FIND_STRUCTURES);
   const containers = allStructures.filter((structure): structure is StructureContainer => structure.structureType === STRUCTURE_CONTAINER);
   const roads = allStructures.filter((structure): structure is StructureRoad => structure.structureType === STRUCTURE_ROAD);
-  const droppedEnergy = room.find(FIND_DROPPED_RESOURCES, {
-    filter: (resource) => resource.resourceType === RESOURCE_ENERGY && resource.amount >= MIN_PICKUP_ENERGY,
-  });
+  const droppedResources = room.find(FIND_DROPPED_RESOURCES);
+  const droppedEnergy = droppedResources.filter((resource) => resource.resourceType === RESOURCE_ENERGY && resource.amount >= MIN_PICKUP_ENERGY);
   const tombstones = room.find(FIND_TOMBSTONES);
 
   // 没有 tower 的房间不需要维修候选，避免无谓的全结构过滤。
@@ -164,6 +165,7 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
     containers,
     roads,
     droppedEnergy,
+    droppedResources,
     tombstones,
     damagedStructures,
     spawningMemories,
