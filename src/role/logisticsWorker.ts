@@ -1,14 +1,15 @@
+import { blueprintRoadKeys } from "../room/blueprints.js";
 import { pickBuildTargetId } from "../room/build.js";
 import { SPAWN_ENERGY_RESERVE } from "../room/energy.js";
-import { refillAmount, withdrawFromHub, type LogisticsState } from "../room/logistics.js";
+import { BUILDER_WORK_RANGE, refillAmount, withdrawFromHub, type LogisticsState } from "../room/logistics.js";
 import type { MineJob, UpgradeJob } from "../room/logisticsLayout.js";
-import { pickRepairTarget } from "../room/maintenance.js";
 import { harvestAtSpot } from "../room/mining.js";
 import type { RoomState } from "../room/roomState.js";
 import { CreepRole } from "../types.js";
-import { moveCreepTo } from "../utils/path.js";
+import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
 import { moveToTile, runControllerCarrier, runMineCarrier } from "./carrier.js";
 import { isWorking } from "./energy.js";
+import { runTowerCarrier } from "./towerCarrier.js";
 
 function runUpgrader(creep: Creep, logistics: LogisticsState, job: UpgradeJob, box: StructureContainer, controller: StructureController): void {
   const stand = logistics.layout.upgrades[job];
@@ -44,7 +45,7 @@ function runMiner(creep: Creep, logistics: LogisticsState, job: MineJob): void {
 }
 
 function runBuilder(creep: Creep, state: RoomState, logistics: LogisticsState, hub: StructureContainer): void {
-  const { controllerSite, layout } = logistics;
+  const { controllerSite, layout, builderRepair } = logistics;
   const energy = creep.store[RESOURCE_ENERGY];
   if (controllerSite) {
     if (moveToTile(creep, layout.assemblyStand) && energy > 0) creep.build(controllerSite);
@@ -54,17 +55,14 @@ function runBuilder(creep: Creep, state: RoomState, logistics: LogisticsState, h
   const sites = logistics.builderSites;
   const siteId = pickBuildTargetId(sites, { sources: state.sources, spawns: state.spawns });
   const site = sites.find(({ id }) => id === siteId);
-  const repair = site
-    ? undefined
-    : pickRepairTarget([...state.containers, ...(state.roads ?? []), ...state.structures], (target) => creep.pos.getRangeTo(target));
-  const target = site ?? repair;
+  const target = site ?? builderRepair;
   if (!target) {
-    moveToTile(creep, layout.builderStand);
+    parkCreepOffRoad(creep, blueprintRoadKeys(creep.room.name));
     return;
   }
 
   const stand = new RoomPosition(layout.builderStand.x, layout.builderStand.y, state.room.name);
-  const nearStand = stand.inRangeTo(target, 3);
+  const nearStand = stand.inRangeTo(target, BUILDER_WORK_RANGE);
   if (energy === 0) creep.memory.filling = true;
   if (creep.store.getFreeCapacity(RESOURCE_ENERGY) === 0) creep.memory.filling = false;
   const workCost = creep.getActiveBodyparts(WORK) * (site ? BUILD_POWER : 1);
@@ -76,12 +74,12 @@ function runBuilder(creep: Creep, state: RoomState, logistics: LogisticsState, h
     }
     if (energy === 0 || (!nearStand && creep.memory.filling)) return;
   }
-  if (!creep.pos.inRangeTo(target, 3)) {
-    moveCreepTo(creep, target, { range: 3 });
+  if (!creep.pos.inRangeTo(target, BUILDER_WORK_RANGE)) {
+    moveCreepTo(creep, target, { range: BUILDER_WORK_RANGE });
     return;
   }
   if (site) creep.build(site);
-  if (repair) creep.repair(repair);
+  else if (builderRepair) creep.repair(builderRepair);
 }
 
 export function runLogisticsWorker(creep: Creep, state: RoomState): boolean {
@@ -97,6 +95,10 @@ export function runLogisticsWorker(creep: Creep, state: RoomState): boolean {
     return true;
   }
   const job = creep.memory.logisticsJob;
+  if (job === "tower-carrier") {
+    runTowerCarrier(creep, state, logistics);
+    return true;
+  }
   if (job === "controller-carrier" || job === "mine-carrier") {
     if (logistics.workers.get(job)?.[0] !== creep) {
       if (job === "controller-carrier") moveToTile(creep, logistics.layout.carrierWait);

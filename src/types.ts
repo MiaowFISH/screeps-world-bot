@@ -73,6 +73,10 @@ declare global {
     role?: string;
     logisticsJob?: LogisticsJob;
     logisticsMine?: MineJob;
+    /** 长驳上次卸货时间和最近一次连续运输的耗时。 */
+    controllerDeliveryAt?: number;
+    controllerRoundTrip?: number;
+    towerCarrierRetiring?: boolean;
     room?: string;
     building?: boolean;
     working?: boolean;

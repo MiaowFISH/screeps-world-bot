@@ -616,6 +616,40 @@ function buildTrafficMatrix(creep: Creep, matrix: CostMatrix): CostMatrix {
   return trafficMatrix;
 }
 
+const PARKING_RADIUS = 3;
+
+/** 空闲 creep 只在踩着道路时移动，停到附近可达的空闲非道路格。 */
+export function parkCreepOffRoad(creep: Creep, plannedRoads: ReadonlySet<string>): void {
+  if (creep.fatigue > 0) return;
+  const roads = findBuiltRoadKeys(creep.room);
+  const current = pointKey(creep.pos);
+  if (!roads.has(current) && !plannedRoads.has(current)) return;
+
+  const { moveParts, nonMoveParts } = countBodyParts(creep.body);
+  const matrix = buildTrafficMatrix(creep, buildMovementMatrix(creep.room, moveParts, nonMoveParts));
+  const goals: Array<{ pos: RoomPosition; range: 0 }> = [];
+  const { x: originX, y: originY } = creep.pos;
+  for (let y = Math.max(0, originY - PARKING_RADIUS - 1); y <= Math.min(49, originY + PARKING_RADIUS + 1); y += 1) {
+    for (let x = Math.max(0, originX - PARKING_RADIUS - 1); x <= Math.min(49, originX + PARKING_RADIUS + 1); x += 1) {
+      if (Math.max(Math.abs(x - originX), Math.abs(y - originY)) > PARKING_RADIUS) {
+        matrix.set(x, y, 255);
+        continue;
+      }
+      const key = `${x},${y}`;
+      if (x > 0 && x < 49 && y > 0 && y < 49 && matrix.get(x, y) < 255 && !roads.has(key) && !plannedRoads.has(key)) {
+        goals.push({ pos: new RoomPosition(x, y, creep.room.name), range: 0 });
+      }
+    }
+  }
+  if (goals.length === 0) return;
+
+  const result = PathFinder.search(creep.pos, goals, { plainCost: 1, swampCost: 1, maxRooms: 1, roomCallback: () => matrix });
+  const path = result.incomplete ? undefined : [creep.pos, ...result.path];
+  recordPath(path);
+  const next = path?.[1];
+  if (next && creep.move(creep.pos.getDirectionTo(next)) === OK) registerMovementStep(creep, next);
+}
+
 /** 临时绕行只提交一步，下一 tick 继续按道路成本决定走法。 */
 function detourMovement(creep: Creep, goal: RoomPosition, range: number, matrix: CostMatrix, stuck: StuckMemory, style?: PolyStyle): ScreepsReturnCode {
   const trafficMatrix = buildTrafficMatrix(creep, matrix);

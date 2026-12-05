@@ -7,7 +7,17 @@ export const TOWER_DEFENSE_REPAIR_MIN_ENERGY = 500;
 /** 防御设施维修上限；RCL<=4 只修到 50k，避免 tower 被低价值维修长期占住。 */
 export const DEFENSE_REPAIR_CAP = 50_000;
 
-const DEFENSE_REPAIR_CAPS: readonly number[] = [DEFENSE_REPAIR_CAP, DEFENSE_REPAIR_CAP, DEFENSE_REPAIR_CAP, DEFENSE_REPAIR_CAP, DEFENSE_REPAIR_CAP, 200_000, 500_000, 1_000_000, 5_000_000];
+const DEFENSE_REPAIR_CAPS: readonly number[] = [
+  DEFENSE_REPAIR_CAP,
+  DEFENSE_REPAIR_CAP,
+  DEFENSE_REPAIR_CAP,
+  DEFENSE_REPAIR_CAP,
+  DEFENSE_REPAIR_CAP,
+  200_000,
+  500_000,
+  1_000_000,
+  5_000_000,
+];
 
 /** 按 RCL 取防御设施维修上限；RCL0-4 统一 50k。 */
 export function getDefenseRepairCap(rcl: number): number {
@@ -48,6 +58,19 @@ export interface RepairOptions {
 function isDefenseStructure(structureType: string | undefined): boolean {
   // 引擎里 STRUCTURE_WALL 的值就是 "constructedWall"。
   return structureType === "constructedWall" || structureType === "rampart";
+}
+
+/** 清理当前道路和容器的损耗需要多少 Tower 能量。 */
+export function decayRepairEnergy(tower: StructureTower, damaged: readonly AnyStructure[]): number {
+  let energy = 0;
+  for (const target of damaged) {
+    if (target.structureType !== STRUCTURE_ROAD && target.structureType !== STRUCTURE_CONTAINER) continue;
+    const range = Math.min(TOWER_FALLOFF_RANGE, tower.pos.getRangeTo(target));
+    const falloff = (TOWER_POWER_REPAIR * TOWER_FALLOFF * Math.max(0, range - TOWER_OPTIMAL_RANGE)) / (TOWER_FALLOFF_RANGE - TOWER_OPTIMAL_RANGE);
+    const power = Math.floor(TOWER_POWER_REPAIR - falloff);
+    energy += Math.ceil((target.hitsMax - target.hits) / power) * TOWER_ENERGY_COST;
+  }
+  return energy;
 }
 
 /**

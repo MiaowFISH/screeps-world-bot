@@ -1,9 +1,17 @@
 import { CreepRole } from "../types.js";
 import { getBodyCost, getCarrierBody, getCreepBody } from "../utils/body.js";
 import type { Coord } from "./build.js";
-import { SPAWN_ENERGY_RESERVE } from "./energy.js";
+import { SPAWN_ENERGY_RESERVE, TOWER_ENERGY_PRIORITY_THRESHOLD } from "./energy.js";
 import { LOGISTICS_LAYOUTS, MINE_JOBS, selectLongLoad, UPGRADE_JOBS, type LogisticsJob, type LogisticsLayout, type MineJob } from "./logisticsLayout.js";
+import { pickRepairTarget } from "./maintenance.js";
 import type { RoomState } from "./roomState.js";
+import { decayRepairEnergy } from "./tower.js";
+
+export const BUILDER_WORK_RANGE = 3;
+export const TOWER_CARRIER_STOP_REPAIR_ENERGY = 1000;
+export const TOWER_CARRIER_HUB_RESERVE = 600;
+const TOWER_CARRIER_START_REPAIR_ENERGY = 2000;
+const TOWER_CARRIER_START_HUB_ENERGY = 1000;
 
 interface MineConstruction {
   source: Source;
@@ -20,6 +28,8 @@ export interface LogisticsState {
   mines: Partial<Record<MineJob, { source: Source; box: StructureContainer }>>;
   mineConstruction?: MineConstruction;
   builderSites: ConstructionSite[];
+  builderRepair?: AnyStructure;
+  towerSupply?: { tower: StructureTower; repairEnergy: number };
   workers: Map<LogisticsJob, Creep[]>;
   pending: ReadonlySet<LogisticsJob>;
   builders: Creep[];
@@ -91,7 +101,15 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   const hasOtherSupply = mobileHarvesters.length > 1 || (workers.has("mine-carrier") && MINE_JOBS.some((job) => mines[job] && workers.has(job)));
   const localProjects = hasOtherSupply ? mineProjects.sort((left, right) => right.site.progress - left.site.progress) : [];
   const builderSites = sites.filter((site) => !localProjects.some((project) => project.site === site));
+  let builderRepair: AnyStructure | undefined;
+  if (hub && builderSites.length === 0) {
+    const stand = new RoomPosition(layout.builderStand.x, layout.builderStand.y, state.room.name);
+    const nearby = [...state.containers, ...(state.roads ?? []), ...state.structures].filter((target) => stand.inRangeTo(target, BUILDER_WORK_RANGE));
+    builderRepair = pickRepairTarget(nearby, (target) => stand.getRangeTo(target));
+  }
   const longLoad = selectLongLoad(layout, state.roads ?? []);
+  const tower = state.towers.find(({ pos }) => pos.getRangeTo(layout.towerUnload.x, layout.towerUnload.y) === 1);
+  const towerSupply = tower && { tower, repairEnergy: decayRepairEnergy(tower, state.damagedStructures) };
   return {
     layout,
     longLoad,
@@ -101,6 +119,8 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     mines,
     mineConstruction: localProjects[0],
     builderSites,
+    builderRepair,
+    towerSupply,
     workers,
     pending,
     builders,
@@ -112,6 +132,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
 export function getLogisticsBody(job: LogisticsJob | CreepRole.BUILDER, capacity: number, maxTier: boolean): BodyPartConstant[] {
   if (job === "controller-carrier") return getCarrierBody(maxTier ? 8 : 7, 4, capacity);
   if (job === "mine-carrier") return getCarrierBody(6, 3, capacity);
+  if (job === "tower-carrier") return getCarrierBody(2, 1, capacity);
   if (job === "mine-east" || job === "mine-west") return [WORK, WORK, WORK, WORK, WORK, ...(maxTier ? [CARRY] : []), MOVE];
   if (job === CreepRole.BUILDER) return [WORK, WORK, WORK, CARRY, CARRY, MOVE];
   return [WORK, WORK, WORK, WORK, ...(maxTier ? [WORK] : []), CARRY, MOVE];
@@ -184,8 +205,20 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   } else if (!legacy.some(({ role }) => role === CreepRole.UPGRADER)) {
     return { role: CreepRole.UPGRADER };
   }
-  const needsBuild = logistics.builderSites.length > 0 || [...state.containers, ...(state.roads ?? [])].some(({ hits, hitsMax }) => hits < hitsMax * 0.8);
+  const needsBuild = logistics.builderSites.length > 0 || logistics.builderRepair !== undefined;
   if (needsBuild && logistics.builders.length === 0 && !pendingBuilder) return { role: CreepRole.BUILDER };
+  const { towerSupply, hub } = logistics;
+  if (
+    towerSupply &&
+    towerSupply.repairEnergy >= TOWER_CARRIER_START_REPAIR_ENERGY &&
+    towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD &&
+    hub &&
+    hub.store[RESOURCE_ENERGY] >= TOWER_CARRIER_START_HUB_ENERGY &&
+    !logistics.workers.has("tower-carrier") &&
+    !logistics.pending.has("tower-carrier")
+  ) {
+    return { role: CreepRole.CARRIER, job: "tower-carrier" };
+  }
 }
 
 export function runLogisticsSpawn(state: RoomState): boolean {

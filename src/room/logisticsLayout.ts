@@ -2,7 +2,7 @@ import type { Coord } from "./build.js";
 
 export type MineJob = "mine-east" | "mine-west";
 export type UpgradeJob = "upgrade-west" | "upgrade-east";
-export type LogisticsJob = MineJob | UpgradeJob | "controller-carrier" | "mine-carrier";
+export type LogisticsJob = MineJob | UpgradeJob | "controller-carrier" | "mine-carrier" | "tower-carrier";
 
 interface MineLayout {
   source: Coord;
@@ -17,6 +17,8 @@ export interface LogisticsLayout {
   longApproach?: readonly Coord[];
   longUnload: Coord;
   shortUnload: Coord;
+  towerLoad: Coord;
+  towerUnload: Coord;
   builderStand: Coord;
   builderWait: Coord;
   assemblyStand: Coord;
@@ -40,6 +42,8 @@ export const E28S57_LOGISTICS: LogisticsLayout = {
   longApproach: E28S57_NORTH_ROAD,
   longUnload: { x: 26, y: 15 },
   shortUnload: { x: 31, y: 33 },
+  towerLoad: { x: 32, y: 32 },
+  towerUnload: { x: 25, y: 22 },
   builderStand: { x: 31, y: 32 },
   builderWait: { x: 32, y: 31 },
   assemblyStand: { x: 26, y: 14 },

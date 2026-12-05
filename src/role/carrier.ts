@@ -1,7 +1,7 @@
 import type { Coord } from "../room/build.js";
 import { TOWER_ENERGY_PRIORITY_THRESHOLD } from "../room/energy.js";
 import { sameTile, withdrawFromHub, type LogisticsState } from "../room/logistics.js";
-import { MINE_JOBS } from "../room/logisticsLayout.js";
+import { MINE_JOBS, UPGRADE_JOBS } from "../room/logisticsLayout.js";
 import type { RoomState } from "../room/roomState.js";
 import { CreepRole } from "../types.js";
 import { moveCreepTo } from "../utils/path.js";
@@ -9,6 +9,7 @@ import { deliverEnergy } from "./energy.js";
 
 const CONTROLLER_LOW_ENERGY = 350;
 const TOWER_DELIVERY_BUDGET = 50;
+const CONTROLLER_DELIVERY_BUFFER = 10;
 
 export function moveToTile(creep: Creep, tile: Coord): boolean {
   if (sameTile(creep.pos, tile)) return true;
@@ -18,6 +19,26 @@ export function moveToTile(creep: Creep, tile: Coord): boolean {
 
 function fillProduction(creep: Creep, state: RoomState): boolean {
   return deliverEnergy(creep, state, ({ structureType }) => structureType === STRUCTURE_SPAWN || structureType === STRUCTURE_EXTENSION);
+}
+
+function supplyTowerOnRoute(creep: Creep, state: RoomState, logistics: LogisticsState, controllerBox: StructureContainer): void {
+  const tower = state.towers.find((target) => target.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD && creep.pos.isNearTo(target));
+  if (!tower) return;
+
+  const { longLoad, layout, workers } = logistics;
+  const unload = layout.longUnload;
+  const remaining = creep.pos.getRangeTo(unload.x, unload.y);
+  const demand = UPGRADE_JOBS.reduce((total, job) => total + (workers.get(job)?.[0]?.getActiveBodyparts(WORK) ?? 0), 0);
+  if (controllerBox.store[RESOURCE_ENERGY] < Math.max(1, demand * (remaining + 2))) return;
+
+  const routeLength = Math.max(Math.abs(longLoad.x - unload.x), Math.abs(longLoad.y - unload.y));
+  const { controllerDeliveryAt, controllerRoundTrip } = creep.memory;
+  const expectedTrip = controllerDeliveryAt === undefined ? 0 : Game.time - controllerDeliveryAt + remaining;
+  const tripTicks = Math.max(2 * routeLength + 2, controllerRoundTrip ?? 0, expectedTrip);
+  const capacity = creep.store.getCapacity(RESOURCE_ENERGY);
+  const budget = Math.min(TOWER_DELIVERY_BUDGET, capacity - demand * tripTicks - CONTROLLER_DELIVERY_BUFFER);
+  const spare = budget - creep.store.getFreeCapacity(RESOURCE_ENERGY);
+  if (spare > 0) creep.transfer(tower, RESOURCE_ENERGY, Math.min(spare, TOWER_ENERGY_PRIORITY_THRESHOLD - tower.store[RESOURCE_ENERGY]));
 }
 
 export function runControllerCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
@@ -35,15 +56,15 @@ export function runControllerCarrier(creep: Creep, state: RoomState, logistics: 
       return;
     }
     if (!moveToTile(creep, layout.longUnload)) {
-      const spare = TOWER_DELIVERY_BUDGET - creep.store.getFreeCapacity(RESOURCE_ENERGY);
-      if (!emergency && controllerBox && controllerBox.store[RESOURCE_ENERGY] >= CONTROLLER_LOW_ENERGY && spare > 0) {
-        const tower = state.towers.find((target) => target.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD && creep.pos.isNearTo(target));
-        if (tower) creep.transfer(tower, RESOURCE_ENERGY, Math.min(spare, TOWER_ENERGY_PRIORITY_THRESHOLD - tower.store[RESOURCE_ENERGY]));
-      }
+      if (!emergency && controllerBox) supplyTowerOnRoute(creep, state, logistics, controllerBox);
       return;
     }
     if (controllerBox) {
-      creep.transfer(controllerBox, RESOURCE_ENERGY);
+      if (creep.transfer(controllerBox, RESOURCE_ENERGY) === OK && controllerBox.store.getFreeCapacity(RESOURCE_ENERGY) >= cargo) {
+        const previous = creep.memory.controllerDeliveryAt;
+        if (previous !== undefined) creep.memory.controllerRoundTrip = Game.time - previous;
+        creep.memory.controllerDeliveryAt = Game.time;
+      }
     } else {
       const builder = logistics.builders.find(({ pos }) => sameTile(pos, layout.assemblyStand));
       if (builder) {
@@ -57,7 +78,10 @@ export function runControllerCarrier(creep: Creep, state: RoomState, logistics: 
   if (!hub || !moveToTile(creep, longLoad)) return;
   const requestAt = (state.room.controller?.level ?? 0) >= 3 ? 800 : 700;
   const needsDelivery = controllerBox ? controllerBox.store[RESOURCE_ENERGY] <= requestAt : !!controllerSite;
-  if (!needsDelivery && !emergency) return;
+  if (!needsDelivery && !emergency) {
+    delete creep.memory.controllerDeliveryAt;
+    return;
+  }
   if ((creep.ticksToLive ?? Infinity) < 19 && !emergency) return;
   const capacity = creep.store.getFreeCapacity(RESOURCE_ENERGY);
   const minimum = emergency || (controllerBox && controllerBox.store[RESOURCE_ENERGY] < CONTROLLER_LOW_ENERGY) ? Math.min(100, capacity) : capacity;

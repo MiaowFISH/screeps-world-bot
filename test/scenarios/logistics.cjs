@@ -13,6 +13,7 @@ const bulk = serverRequire("@screeps/driver/lib/bulk");
 const movement = serverRequire("@screeps/engine/dist/processor/intents/movement");
 const creepIntents = serverRequire("@screeps/engine/dist/processor/intents/creeps/intents");
 const fatigue = serverRequire("@screeps/engine/dist/processor/intents/creeps/_add-fatigue");
+const towerRepair = serverRequire("@screeps/engine/dist/processor/intents/towers/repair");
 
 const code = fs.readFileSync(process.argv[2], "utf8");
 const room = "E28S57";
@@ -21,6 +22,10 @@ const user = { _id: userId, username: userId, cpu: 100 };
 const terrain = "0".repeat(2500);
 const terrainBuffer = new SharedArrayBuffer(2500);
 const mobileBody = ["work", "work", "work", "work", "carry", "carry", "carry", "carry", "move", "move", "move", "move"];
+const builderBody = ["work", "work", "work", "carry", "carry", "move"];
+const upgraderBody = ["work", "work", "work", "work", "work", "carry", "move"];
+const towerCarrierBody = ["carry", "carry", "move"];
+const longBody = [...Array.from({ length: 8 }, () => "carry"), ...Array.from({ length: 4 }, () => "move")];
 
 function creep(name, x, y, parts, energy) {
   return {
@@ -109,8 +114,21 @@ async function run(roomObjects, memory, ticks, inspect) {
     userMemory = result.memory;
 
     const eventLog = [];
-    const scope = { roomObjects, roomTerrain: terrain, roomController: roomObjects.controller, gameTime: time, bulk: bulk("rooms.objects"), stats, eventLog };
+    const scope = {
+      roomObjects,
+      roomTerrain: terrain,
+      roomController: roomObjects.controller,
+      gameTime: time,
+      bulk: bulk("rooms.objects"),
+      bulkUsers: bulk("users"),
+      stats,
+      eventLog,
+    };
     const creeps = Object.values(userObjects).filter(({ type }) => type === "creep");
+    for (const [id, object] of Object.entries(userObjects)) {
+      const repair = result.intentsList[id]?.repair;
+      if (object.type === "tower" && repair) towerRepair(object, repair, scope);
+    }
     movement.init(roomObjects, terrain);
     for (const object of creeps) creepIntents(object, result.intentsList[object._id] ?? {}, scope);
     movement.check();
@@ -135,7 +153,7 @@ async function checkConstruction() {
     eastern: creep("eastern", 35, 39, mobileBody, 192),
     westHauler: creep("westHauler", 30, 32, mobileBody, 200),
     eastHauler: creep("eastHauler", 31, 33, mobileBody, 200),
-    builder: creep("builder", 26, 22, ["work", "work", "work", "carry", "carry", "move"], 100),
+    builder: creep("builder", 26, 22, builderBody, 100),
   };
   const mobile = (sourceId) => ({ role: "Harvester", room, sourceId, workParts: 4 });
   const memory = {
@@ -175,7 +193,6 @@ async function checkConstruction() {
 }
 
 async function checkDelivery(controllerEnergy) {
-  const longBody = [...Array.from({ length: 8 }, () => "carry"), ...Array.from({ length: 4 }, () => "move")];
   const shortBody = [...Array.from({ length: 6 }, () => "carry"), ...Array.from({ length: 3 }, () => "move")];
   const objects = {
     ...fixture(),
@@ -200,13 +217,168 @@ async function checkDelivery(controllerEnergy) {
   console.log(`delivery: tower +${towerDelivery}, controller +${400 - towerDelivery}, hub +300`);
 }
 
+function towerFixture() {
+  const objects = {
+    ...fixture(),
+    hub: container(31, 32, 1200),
+    feed: container(25, 14, 200),
+    tower: productionStructure("tower", 25, 21, 1000),
+    upWest: creep("upWest", 24, 13, upgraderBody, 50),
+    upEast: creep("upEast", 25, 13, upgraderBody, 50),
+    long: creep("long", 26, 22, longBody, 400),
+  };
+  objects.controller.progress = 0;
+  objects.tower.store.energy = 290;
+  for (let xy = 27; xy <= 31; xy += 1) objects[`north${xy}`] = { type: "road", x: xy, y: xy, hits: 5000, hitsMax: 5000 };
+  const memory = {
+    upWest: { role: "Upgrader", room, logisticsJob: "upgrade-west" },
+    upEast: { role: "Upgrader", room, logisticsJob: "upgrade-east" },
+    long: { role: "Carrier", room, logisticsJob: "controller-carrier" },
+  };
+  return { objects, memory };
+}
+
+async function checkTowerBudget(roundTrip, expected) {
+  const { objects, memory } = towerFixture();
+  memory.long.controllerRoundTrip = roundTrip;
+  await run(objects, memory, 1, () => {
+    assert.equal(objects.tower.store.energy, 290 + expected, `往返 ${roundTrip} tick 时给 Tower 的能量`);
+    assert.equal(objects.long.store.energy, 400 - expected);
+    assert.deepEqual([objects.long.x, objects.long.y], [26, 21], "顺路补塔时长驳继续移动");
+  });
+}
+
+async function checkRecurringTowerSupply() {
+  const { objects, memory } = towerFixture();
+  objects.long = creep("long", 31, 31, longBody, 0);
+  const deliveryTicks = [];
+  const towerAmounts = [];
+  await run(objects, memory, 56, (tick, intents, snapshot) => {
+    const transfer = intents.long?.transfer;
+    if (transfer?.id === "tower") towerAmounts.push(transfer.amount);
+    if (transfer?.id === "feed") {
+      deliveryTicks.push(tick);
+      if (deliveryTicks.length === 2) assert.equal(snapshot.creeps.long.controllerRoundTrip, 34);
+    }
+  });
+  assert.deepEqual(towerAmounts, [50, 50]);
+  assert.equal(deliveryTicks.length, 2);
+  assert.equal(deliveryTicks[1] - deliveryTicks[0], 34);
+  assert.equal(objects.controller.progress, 560, "两名 Upgrader 应保持每 tick 10 点进度");
+}
+
+async function checkTowerCarrierSpawn(feedHits, hubEnergy, expected, alreadyAssigned = false) {
+  const { objects, memory } = towerFixture();
+  objects.feed.hits = feedHits;
+  objects.hub.store.energy = hubEnergy;
+  for (const [side, x, y] of [
+    ["west", 30, 39],
+    ["east", 35, 38],
+  ]) {
+    objects[`${side}Box`] = container(x, y, 1800);
+    objects[`${side}Miner`] = creep(`${side}Miner`, x, y, upgraderBody, 0);
+    memory[`${side}Miner`] = { role: "Harvester", room, logisticsJob: `mine-${side}` };
+  }
+  objects.short = creep("short", 31, 33, ["carry", "carry", "move"], 0);
+  memory.short = { role: "Carrier", room, logisticsJob: "mine-carrier" };
+  if (alreadyAssigned) {
+    objects.small = creep("small", 32, 32, towerCarrierBody, 0);
+    memory.small = { role: "Carrier", room, logisticsJob: "tower-carrier" };
+  }
+  await run(objects, memory, 1, (_tick, intents, snapshot) => {
+    const order = intents.spawn?.createCreep;
+    assert.equal(snapshot.creeps[order?.name]?.logisticsJob, expected ? "tower-carrier" : undefined);
+    if (expected) assert.deepEqual(order.body, towerCarrierBody);
+  });
+}
+
+async function checkTowerCarrierWork() {
+  const { objects, memory } = towerFixture();
+  objects.feed.hits = 170000;
+  objects.small = creep("small", 32, 32, towerCarrierBody, 0);
+  memory.small = { role: "Carrier", room, logisticsJob: "tower-carrier" };
+  let delivered = false;
+  let recycled = false;
+  await run(objects, memory, 65, (tick, intents, snapshot) => {
+    if (tick === 0) assert.equal(objects.small.store.energy, 100, "小 Carrier 应从独立站位取满 100");
+    if (!delivered && intents.small?.transfer?.id === "tower") {
+      assert.deepEqual([objects.small.x, objects.small.y], [25, 22], "小 Carrier 应在路外卸货");
+      delivered = true;
+    }
+    if (intents.spawn?.recycleCreep?.id === "small") {
+      assert.equal(snapshot.creeps.small.towerCarrierRetiring, true);
+      assert.ok(objects.feed.hits >= 178000, "实际维修应把缺口降到退出线");
+      recycled = true;
+    }
+  });
+  assert.ok(delivered, "小 Carrier 应完成补塔");
+  assert.ok(recycled, "维修缺口收敛后应下达回收指令");
+}
+
+async function checkIdleBuilder(remoteMaintenance = false) {
+  const objects = {
+    ...fixture(),
+    builder: creep("builder", 26, 21, builderBody, 100),
+    long: creep("long", 26, 22, longBody, 400),
+  };
+  if (remoteMaintenance) objects.feed.hits = 141520;
+  const memory = { builder: { role: "Builder", room }, long: { role: "Carrier", room, logisticsJob: "controller-carrier" } };
+  let parking;
+  await run(objects, memory, 9, (tick, intents) => {
+    assert.ok(!intents.builder?.build && !intents.builder?.repair, "场景中的 Builder 应无工作可做");
+    const pos = [objects.builder.x, objects.builder.y];
+    if (tick === 0) {
+      assert.notEqual(objects.builder.x, 26, "空闲 Builder 应让出 Road");
+      assert.deepEqual([objects.long.x, objects.long.y], [26, 21], "长驳应立即沿 Road 前进");
+      parking = pos;
+      return;
+    }
+    assert.deepEqual(pos, parking, "Builder 让路后应留在原地等任务");
+    assert.equal(intents.builder?.move, undefined, "空闲 Builder 不应再发出移动意图");
+  });
+  assert.equal(objects.feed.store.energy, 400, "长驳应把整车能量送到控制器箱");
+  console.log(`${remoteMaintenance ? "remote-maintenance" : "idle-builder"}: Builder parked off road, long carrier delivered 400`);
+}
+
+async function checkBaseMaintenance() {
+  const objects = {
+    ...fixture(),
+    builder: creep("builder", 31, 32, builderBody, 100),
+  };
+  objects.feed.hits = 141520;
+  objects.hub.hits = 141540;
+  const memory = { builder: { role: "Builder", room } };
+  await run(objects, memory, 2, (_tick, intents) => {
+    assert.equal(intents.builder?.repair?.id, "hub", "Builder 应优先维修站位射程内的基地箱");
+    assert.equal(intents.builder?.move, undefined, "基地维修应原地完成");
+  });
+  assert.ok(objects.hub.hits > 141540);
+  console.log("base-maintenance: Builder repaired from its base stand");
+}
+
 async function main() {
   pathfinder.init(nativePathfinder, [{ room, terrain }]);
-  if (process.argv[3] !== "delivery") await checkConstruction();
-  if (process.argv[3] !== "construction") {
+  const scenario = process.argv[3];
+  if (!scenario || scenario === "construction") await checkConstruction();
+  if (!scenario || scenario === "delivery") {
     await checkDelivery(650);
     await checkDelivery(0);
   }
+  if (!scenario || scenario === "tower-supply") {
+    await checkTowerBudget(34, 50);
+    await checkTowerBudget(36, 30);
+    await checkTowerBudget(40, 0);
+    await checkRecurringTowerSupply();
+    await checkTowerCarrierSpawn(50000, 1200, true);
+    await checkTowerCarrierSpawn(200000, 1200, false);
+    await checkTowerCarrierSpawn(50000, 900, false);
+    await checkTowerCarrierSpawn(50000, 1200, false, true);
+    await checkTowerCarrierWork();
+    console.log("tower-supply: route budget, temporary staffing and retirement verified");
+  }
+  if (!scenario || scenario === "idle-builder") await checkIdleBuilder();
+  if (!scenario || scenario === "remote-maintenance") await checkIdleBuilder(true);
+  if (!scenario || scenario === "base-maintenance") await checkBaseMaintenance();
 }
 
 main();
