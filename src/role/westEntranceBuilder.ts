@@ -3,7 +3,7 @@ import { nextWestEntranceProject, westEntranceBuiltKeys, westEntranceComplete, w
 import type { WestExpansion } from "../room/westExpansion.js";
 import { WEST_ROOM } from "../room/westLayout.js";
 import { moveCreepTo } from "../utils/path.js";
-import { returnWestSupportHome, travelWestSupport } from "./westTravel.js";
+import { returnWestSupportHome, settleWestLanding, travelWestSupport } from "./westTravel.js";
 
 /** 入口专用 Builder：只建蓝图上 23 格 road，先用 3 格建造射程吃满一站多格。 */
 export function runWestEntranceBuilder(creep: Creep, home: RoomState, plan: WestExpansion | undefined): void {
@@ -16,6 +16,7 @@ export function runWestEntranceBuilder(creep: Creep, home: RoomState, plan: West
     travelWestSupport(creep, WEST_ROOM);
     return;
   }
+  if (settleWestLanding(creep)) return;
 
   const site = westEntranceSites(state)[0];
   if (site) {

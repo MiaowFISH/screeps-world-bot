@@ -202,7 +202,7 @@ function processRoom(name, world, time, intents, users) {
 
 async function run(owned, maxTicks, inspect, prepare) {
   const { world, memory } = fixture(owned);
-  prepare?.(world);
+  prepare?.(world, memory);
   const user = { _id: userId, username: userId, cpu: 100, gcl: 6000000, rooms: owned ? [home, west] : [home] };
   const users = { [userId]: user, [foreignId]: { _id: foreignId, username: foreignId } };
   let userMemory = { userId, data: JSON.stringify(memory) };
@@ -267,6 +267,7 @@ async function checkOpening() {
   let last;
   await run(false, 1400, (time, world, memory, intents) => {
     for (const [name, creep] of Object.entries(memory.creeps)) {
+      if (creep.westSupport?.startsWith("entrance-")) continue;
       if (creep.westSupport && !dispatched.has(name)) dispatched.set(name, { role: creep.westSupport, mine: creep.logisticsMine, time });
     }
     if (world[west]["west-controller"].user === userId) claim ??= time;
@@ -403,6 +404,59 @@ async function checkHandoff() {
   console.log(
     `Legacy Carrier returned home, rebuilt spawn=${spawnBuilt}, local delivery=${localSupply}, adoption=${adopted}, first swamp extension=${firstExtension}`,
   );
+}
+
+async function checkMineBoxes() {
+  const boxes = new Map([
+    ["mine-west", "7,20"],
+    ["mine-east", "39,25"],
+  ]);
+  const harvested = new Set();
+  const deposited = new Set();
+  let last;
+  await run(
+    true,
+    160,
+    (time, world, memory, intents) => {
+      const boxEnergy = {};
+      for (const [mine, key] of boxes) {
+        const box = Object.values(world[west]).find((object) => object.type === "container" && tileKey(object) === key);
+        boxEnergy[mine] = box?.store?.energy ?? 0;
+      }
+      for (const [name, unit] of Object.entries(memory.creeps)) {
+        if (unit.westSupport !== "worker" || !unit.logisticsMine) continue;
+        const creep = findCreep(world, name);
+        if (!creep) continue;
+        const actions = intents[creep._id] ?? {};
+        if (actions.harvest?.id === (unit.logisticsMine === "mine-west" ? "west-mine" : "east-mine")) harvested.add(unit.logisticsMine);
+        const box = Object.values(world[west]).find((object) => object.type === "container" && tileKey(object) === boxes.get(unit.logisticsMine));
+        if (box && actions.transfer?.id === box._id) deposited.add(unit.logisticsMine);
+      }
+      last = { time, boxEnergy, harvested: [...harvested], deposited: [...deposited] };
+      return harvested.size === boxes.size && deposited.size === boxes.size;
+    },
+    (world, memory) => {
+      for (const key of boxes.values()) {
+        const box = Object.values(world[west]).find((object) => object.type === "container" && tileKey(object) === key);
+        box.store.energy = 0;
+      }
+      for (const [name, mine, key] of [
+        ["alpha", "mine-west", "7,20"],
+        ["beta", "mine-east", "39,25"],
+      ]) {
+        const creep = findCreep(world, name);
+        const [x, y] = key.split(",").map(Number);
+        creep.x = x;
+        creep.y = y;
+        creep.store.energy = creep.storeCapacity;
+        memory.creeps[name].logisticsMine = mine;
+        memory.creeps[name].building = true;
+      }
+    },
+  );
+  assert.equal(harvested.size, boxes.size, JSON.stringify(last));
+  assert.equal(deposited.size, boxes.size, JSON.stringify(last));
+  console.log(`Both mine boxes received a full load and resumed harvesting: ${JSON.stringify(last)}`);
 }
 
 function prepareEntrance(world) {
@@ -618,5 +672,6 @@ async function checkEntrance() {
   if (!scenario || scenario === "opening") await checkOpening();
   if (!scenario || scenario === "mine-roads") await checkMineRoads();
   if (!scenario || scenario === "handoff") await checkHandoff();
+  if (!scenario || scenario === "mine-boxes") await checkMineBoxes();
   if (scenario === "entrance") await checkEntrance();
 })();

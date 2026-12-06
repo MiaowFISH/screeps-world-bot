@@ -8,6 +8,8 @@ Object.assign(globalThis, {
   CARRY: "carry",
   MOVE: "move",
   RESOURCE_ENERGY: "energy",
+  LEFT: 7,
+  RIGHT: 3,
   STRUCTURE_SPAWN: "spawn",
   STRUCTURE_EXTENSION: "extension",
   STRUCTURE_TOWER: "tower",

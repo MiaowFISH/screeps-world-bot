@@ -12,6 +12,21 @@ export function westGateStep(roomName: string, position: { x: number; y: number 
   return westbound ? "left" : "right";
 }
 
+/** 跨房落点若在目标房的出口格，返回向房内迈步的方向。 */
+export function westLandingStep(roomName: string, position: { x: number; y: number }): "left" | "right" | undefined {
+  if (roomName === WEST_ROOM && position.x === 49) return "left";
+  if (roomName === WEST_HOME && position.x === 0) return "right";
+  return undefined;
+}
+
+/** 先离开出口格再等待或建造；返回 true 表示本 tick 已处理。 */
+export function settleWestLanding(creep: Creep): boolean {
+  const step = westLandingStep(creep.room.name, creep.pos);
+  if (!step) return false;
+  creep.move(step === "left" ? LEFT : RIGHT);
+  return true;
+}
+
 /** 只在两个固定房门之间切换，避免跨房 PathFinder 的不确定性。 */
 export function travelWestSupport(creep: Creep, destination: string): void {
   const step = westGateStep(creep.room.name, creep.pos, destination);

@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
-import { westGateStep } from "../src/role/westTravel";
+import { runWestEntranceBuilder } from "../src/role/westEntranceBuilder";
+import { westGateStep, westLandingStep } from "../src/role/westTravel";
 import type { RoomState } from "../src/room/roomState";
 import {
   getWestEntranceBuilderBody,
@@ -12,6 +13,7 @@ import {
   westEntranceComplete,
   westEntranceProgress,
 } from "../src/room/westEntrance";
+import type { WestExpansion } from "../src/room/westExpansion";
 import { WEST_ENTRANCE_ROADS, WEST_HOME, WEST_ROOM, westTileKey } from "../src/room/westLayout";
 import { getBodyCost } from "../src/utils/body";
 
@@ -26,6 +28,65 @@ describe("west gate travel", () => {
   it("does not force a gate step away from the fixed door", () => {
     expect(westGateStep(WEST_HOME, { x: 5, y: 7 }, WEST_ROOM)).toBeUndefined();
     expect(westGateStep(WEST_ROOM, { x: 5, y: 7 }, WEST_HOME)).toBeUndefined();
+  });
+
+  it("steps inward after landing on the destination exit tile", () => {
+    expect(westLandingStep(WEST_ROOM, { x: 49, y: 7 })).toBe("left");
+    expect(westLandingStep(WEST_HOME, { x: 0, y: 7 })).toBe("right");
+    expect(westLandingStep(WEST_ROOM, { x: 48, y: 7 })).toBeUndefined();
+    expect(westLandingStep(WEST_HOME, { x: 1, y: 7 })).toBeUndefined();
+  });
+});
+
+function makeEntrancePlan(): WestExpansion {
+  const site = {
+    id: "entrance-48-7",
+    my: true,
+    structureType: STRUCTURE_ROAD,
+    pos: { x: 48, y: 7 },
+  } as ConstructionSite;
+  const state = {
+    roads: [],
+    constructionSites: [site],
+  } as unknown as RoomState;
+  return { state, open: true, handedOff: false, entranceActive: true };
+}
+
+function makeEntranceBuilder(x: number, energy: number): Creep {
+  return {
+    room: { name: WEST_ROOM },
+    pos: {
+      x,
+      y: 7,
+      inRangeTo: vi.fn<() => boolean>(() => true),
+    },
+    store: {
+      [RESOURCE_ENERGY]: energy,
+      getFreeCapacity: () => 100 - energy,
+    },
+    move: vi.fn<(direction: DirectionConstant) => ScreepsReturnCode>(() => OK),
+    say: vi.fn<() => void>(),
+    build: vi.fn<() => ScreepsReturnCode>(() => OK),
+  } as unknown as Creep;
+}
+
+describe("west entrance builder landing", () => {
+  it("leaves the west exit tile before waiting for energy", () => {
+    const creep = makeEntranceBuilder(49, 0);
+    runWestEntranceBuilder(creep, {} as RoomState, makeEntrancePlan());
+
+    expect(creep.move).toHaveBeenCalledWith(LEFT);
+    expect(creep.say).not.toHaveBeenCalled();
+    expect(creep.build).not.toHaveBeenCalled();
+  });
+
+  it("waits on the first site once it is inside the room", () => {
+    const creep = makeEntranceBuilder(48, 0);
+    runWestEntranceBuilder(creep, {} as RoomState, makeEntrancePlan());
+
+    expect(creep.move).not.toHaveBeenCalled();
+    expect(creep.say).toHaveBeenCalledWith("⏳");
+    expect(creep.build).not.toHaveBeenCalled();
   });
 });
 
