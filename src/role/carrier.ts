@@ -82,30 +82,12 @@ function loadRcl4ControllerCarrier(creep: Creep, logistics: LogisticsState, mini
   return false;
 }
 
-function runMigrationControllerCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): boolean {
-  const { controllerBox, hub, layout, keepController, storage } = logistics;
-  if (!controllerBox && logistics.controllerSite) return false;
-  delete creep.memory.controllerLoading;
-  const cargo = creep.store[RESOURCE_ENERGY];
-  if (cargo > 0 && state.room.energyAvailable < (state.spawnReserve ?? 300) && fillProduction(creep, state)) return true;
-  const stock = controllerBox?.store[RESOURCE_ENERGY] ?? 0;
-  if (keepController && controllerBox && (stock < 5 || (cargo > 0 && stock < MIGRATION_CONTROLLER_ENERGY && sameTile(creep.pos, layout.longUnload)))) {
-    if (cargo > 0) {
-      if (moveToTile(creep, layout.longUnload)) creep.transfer(controllerBox, RESOURCE_ENERGY, Math.min(cargo, MIGRATION_CONTROLLER_ENERGY - stock));
-    } else if (state.room.energyAvailable >= (state.spawnReserve ?? 300)) {
-      if (hub && hub.store[RESOURCE_ENERGY] > logistics.hubWithdrawn) {
-        if (moveToTile(creep, logistics.longLoad)) {
-          const amount = Math.min(MIGRATION_CONTROLLER_ENERGY, hub.store[RESOURCE_ENERGY] - logistics.hubWithdrawn);
-          if (creep.withdraw(hub, RESOURCE_ENERGY, amount) === OK) logistics.hubWithdrawn += amount;
-        }
-      } else if (storage && storage.store[RESOURCE_ENERGY] > 0) {
-        if (moveToTile(creep, layout.longLoad)) creep.withdraw(storage, RESOURCE_ENERGY, Math.min(MIGRATION_CONTROLLER_ENERGY, storage.store[RESOURCE_ENERGY]));
-      } else collectLooseCargo(creep, state, logistics, Infinity, true);
-    } else {
-      runCarrierSupport(creep, state, logistics);
-    }
-  } else if (!runCarrierSupport(creep, state, logistics)) {
-    parkCreepOffRoad(creep, EMPTY_ROADS);
+function supplyMigrationController(creep: Creep, logistics: LogisticsState): boolean {
+  const { controllerBox, controllerNeedsDelivery, layout } = logistics;
+  if (!controllerNeedsDelivery || !controllerBox) return false;
+  if (moveToTile(creep, layout.longUnload)) {
+    const amount = Math.min(creep.store[RESOURCE_ENERGY], MIGRATION_CONTROLLER_ENERGY - controllerBox.store[RESOURCE_ENERGY]);
+    creep.transfer(controllerBox, RESOURCE_ENERGY, amount);
   }
   return true;
 }
@@ -119,7 +101,6 @@ export function runControllerCarrier(creep: Creep, state: RoomState, logistics: 
     !logistics.workers.has("mine-carrier");
 
   if (cargo === 0 && unloadMinerals(creep, state, logistics)) return;
-  if (logistics.migrating && runMigrationControllerCarrier(creep, state, logistics)) return;
   if (!logistics.controllerNeedsDelivery && !emergency) {
     delete creep.memory.controllerLoading;
     delete creep.memory.controllerDeliveryAt;
@@ -168,21 +149,39 @@ export function runControllerCarrier(creep: Creep, state: RoomState, logistics: 
 }
 
 export function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
-  const { hub, layout, mines } = logistics;
+  const { hub, layout, mines, northBox, storage, migrating } = logistics;
   const needsProduction = state.room.energyAvailable < state.room.energyCapacityAvailable;
   if (creep.store[RESOURCE_ENERGY] > 0) {
+    const cargoMine = creep.memory.logisticsCargoMine ?? creep.memory.logisticsMine;
     delete creep.memory.logisticsMine;
     if (needsProduction && fillProduction(creep, state)) return;
-    if (supplyBuilder(creep, logistics)) return;
-    const { northBox, storage, migrating } = logistics;
-    if (logistics.rcl4Action && !migrating) {
-      if (northBox && northBox.store[RESOURCE_ENERGY] < NORTH_STOCK_TARGET && (hub?.store[RESOURCE_ENERGY] ?? 0) >= HUB_RESERVE) {
-        if (moveToTile(creep, layout.longLoad))
+    if (migrating && supplyMigrationController(creep, logistics)) return;
+    if ((!migrating || (!hub && !storage)) && supplyBuilder(creep, logistics)) return;
+    if (cargoMine === "mine-west") {
+      if (storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+        if (moveToTile(creep, RCL4_STORAGE_DOCKS["mine-west"])) creep.transfer(storage, RESOURCE_ENERGY);
+        return;
+      }
+    } else {
+      if (!migrating && northBox && northBox.store[RESOURCE_ENERGY] < NORTH_STOCK_TARGET && (hub?.store[RESOURCE_ENERGY] ?? 0) >= HUB_RESERVE) {
+        if (moveToTile(creep, RCL4_STORAGE_DOCKS["mine-east"]))
           creep.transfer(northBox, RESOURCE_ENERGY, Math.min(creep.store[RESOURCE_ENERGY], NORTH_STOCK_TARGET - northBox.store[RESOURCE_ENERGY]));
         return;
       }
-      if (storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0 && (!hub || hub.store[RESOURCE_ENERGY] >= HUB_STOCK_TARGET)) {
-        if (moveToTile(creep, RCL4_STORAGE_DOCKS[creep.memory.logisticsCargoMine ?? "mine-east"])) creep.transfer(storage, RESOURCE_ENERGY);
+      if (northBox && northBox.store[RESOURCE_ENERGY] < NORTH_STOCK_TARGET) {
+        if (moveToTile(creep, RCL4_STORAGE_DOCKS["mine-east"]))
+          creep.transfer(northBox, RESOURCE_ENERGY, Math.min(creep.store[RESOURCE_ENERGY], NORTH_STOCK_TARGET - northBox.store[RESOURCE_ENERGY]));
+        return;
+      }
+      if (hub && hub.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+        const amount = Math.min(creep.store[RESOURCE_ENERGY], hub.store.getFreeCapacity(RESOURCE_ENERGY), HUB_STOCK_TARGET - hub.store[RESOURCE_ENERGY]);
+        if (amount > 0) {
+          if (moveToTile(creep, RCL4_STORAGE_DOCKS["mine-east"])) creep.transfer(hub, RESOURCE_ENERGY, amount);
+          return;
+        }
+      }
+      if (storage && storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+        if (moveToTile(creep, RCL4_STORAGE_DOCKS["mine-east"])) creep.transfer(storage, RESOURCE_ENERGY);
         return;
       }
     }
@@ -226,6 +225,6 @@ export function runMineCarrier(creep: Creep, state: RoomState, logistics: Logist
   if (moveToTile(creep, layout.mines[job].dock)) {
     const amount = Math.min(capacity, mine.box.store[RESOURCE_ENERGY]);
     if (amount <= 0) delete creep.memory.logisticsMine;
-    else if (creep.withdraw(mine.box, RESOURCE_ENERGY, amount) === OK && logistics.rcl4Action) creep.memory.logisticsCargoMine = job;
+    else if (creep.withdraw(mine.box, RESOURCE_ENERGY, amount) === OK) creep.memory.logisticsCargoMine = job;
   }
 }

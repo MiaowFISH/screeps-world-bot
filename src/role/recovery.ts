@@ -21,11 +21,14 @@ export function recycleRecoveryWorker(creep: Creep, state: RoomState): void {
 }
 
 export function runRecoveryCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
-  if (creep.store.getUsedCapacity() === 0) {
-    if (logistics.recoveryDrop && logistics.workers.get("recovery-carrier")?.[0] === creep) pickUp(creep, logistics.recoveryDrop);
-    else recycleRecoveryWorker(creep, state);
+  if (creep.store.getUsedCapacity() === 0 && logistics.recoveryDrop && logistics.workers.get("recovery-carrier")?.[0] === creep) {
+    pickUp(creep, logistics.recoveryDrop);
     return;
   }
+  retireCarrier(creep, state, logistics);
+}
 
-  if (!runCarrierSupport(creep, state, logistics)) parkCreepOffRoad(creep, NO_PLANNED_ROADS);
+export function retireCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
+  if (creep.store.getUsedCapacity() === 0) recycleRecoveryWorker(creep, state);
+  else if (!runCarrierSupport(creep, state, logistics)) parkCreepOffRoad(creep, NO_PLANNED_ROADS);
 }

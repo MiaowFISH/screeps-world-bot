@@ -108,8 +108,14 @@ export function pickStandSpot(input: StandSpotInput): StandPoint | undefined {
   if (input.mode === "build") {
     // 空闲格优先于非 road 格：宁可站 road 也不和同伴抢同一格。
     return (
-      pickNearest(nonRoad.filter((point) => isFree(point)), input.creepPos) ??
-      pickNearest(points.filter((point) => isFree(point)), input.creepPos) ??
+      pickNearest(
+        nonRoad.filter((point) => isFree(point)),
+        input.creepPos,
+      ) ??
+      pickNearest(
+        points.filter((point) => isFree(point)),
+        input.creepPos,
+      ) ??
       pickNearest(nonRoad, input.creepPos) ??
       pickNearest(points, input.creepPos)
     );
@@ -118,8 +124,14 @@ export function pickStandSpot(input: StandSpotInput): StandPoint | undefined {
   const ideal = nonRoad.filter((point) => isFree(point) && !nearConstructionSite(input, point));
   return (
     pickNearest(ideal, input.target) ??
-    pickNearest(nonRoad.filter((point) => isFree(point)), input.target) ??
-    pickNearest(points.filter((point) => isFree(point)), input.target) ??
+    pickNearest(
+      nonRoad.filter((point) => isFree(point)),
+      input.target,
+    ) ??
+    pickNearest(
+      points.filter((point) => isFree(point)),
+      input.target,
+    ) ??
     pickNearest(nonRoad, input.target) ??
     pickNearest(points, input.target)
   );

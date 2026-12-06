@@ -14,13 +14,29 @@ const movement = serverRequire("@screeps/engine/dist/processor/intents/movement"
 const creepIntents = serverRequire("@screeps/engine/dist/processor/intents/creeps/intents");
 const fatigue = serverRequire("@screeps/engine/dist/processor/intents/creeps/_add-fatigue");
 const towerRepair = serverRequire("@screeps/engine/dist/processor/intents/towers/repair");
+const roomIntents = serverRequire("@screeps/engine/dist/processor/intents/room/intents");
+const spawnIntents = serverRequire("@screeps/engine/dist/processor/intents/spawns/intents");
+const roomTicks = Object.fromEntries(
+  Object.entries({
+    creep: "creeps",
+    spawn: "spawns",
+    source: "sources",
+    road: "roads",
+    container: "containers",
+    energy: "energy",
+    tombstone: "tombstones",
+  }).map(([type, path]) => [type, serverRequire(`@screeps/engine/dist/processor/intents/${path}/tick`)]),
+);
 
 const code = fs.readFileSync(process.argv[2], "utf8");
 const room = "E28S57";
 const userId = "logistics-scenario";
 const user = { _id: userId, username: userId, cpu: 100 };
-const terrain = "0".repeat(2500);
+// live-migration 输入迁移前的时间、房间对象、地形以及房间和 creep 的 Memory。
+const liveRoom = process.argv[3] === "live-migration" ? JSON.parse(fs.readFileSync(process.argv[4], "utf8")) : undefined;
+const terrain = liveRoom?.terrain ?? "0".repeat(2500);
 const terrainBuffer = new SharedArrayBuffer(2500);
+new Uint8Array(terrainBuffer).set(Uint8Array.from(terrain, Number));
 const mobileBody = ["work", "work", "work", "work", "carry", "carry", "carry", "carry", "move", "move", "move", "move"];
 const builderBody = ["work", "work", "work", "carry", "carry", "move"];
 const upgraderBody = ["work", "work", "work", "work", "work", "carry", "move"];
@@ -74,7 +90,7 @@ function findBox(objects, x, y) {
   return Object.values(objects).find((object) => object.type === "container" && object.x === x && object.y === y);
 }
 
-async function run(roomObjects, memory, ticks, inspect, roomMemory = {}) {
+async function run(roomObjects, memory, ticks, inspect, roomMemory = {}, startTime) {
   let userMemory = { userId, data: JSON.stringify({ creeps: memory, rooms: { [room]: roomMemory } }) };
   const codeTimestamp = 1;
   await vm.create({ userId, staticTerrainData: { buffer: terrainBuffer, roomOffsets: { [room]: 0 } }, staticTerrainDataSize: 2500, codeTimestamp });
@@ -82,7 +98,7 @@ async function run(roomObjects, memory, ticks, inspect, roomMemory = {}) {
   const totals = new Map();
   const stats = { inc: (key, owner, amount) => totals.set(`${owner}:${key}`, (totals.get(`${owner}:${key}`) ?? 0) + amount) };
   for (let index = 0; index < ticks; index += 1) {
-    const time = 100 + index;
+    const time = (startTime ?? 100) + index;
     for (const [id, object] of Object.entries(roomObjects)) Object.assign(object, { _id: id, room, actionLog: {} });
     const userObjects = Object.fromEntries(Object.entries(roomObjects).filter(([, object]) => object.user === userId && object.type !== "constructionSite"));
     const tick = await start.apply(undefined, [
@@ -114,31 +130,65 @@ async function run(roomObjects, memory, ticks, inspect, roomMemory = {}) {
     userMemory = result.memory;
 
     const eventLog = [];
+    // 私有服引擎的批处理会就地更新已有对象。独立场景把新增和删除提交到自己的房间快照。
+    const changes = bulk("rooms.objects");
+    const inserted = new Set();
+    const removed = new Set();
+    if (startTime !== undefined) {
+      const { insert, remove } = changes;
+      changes.insert = (object) => {
+        inserted.add(object);
+        return insert(object);
+      };
+      changes.remove = (id) => {
+        removed.add(id);
+        remove(id);
+      };
+    }
     const scope = {
       roomObjects,
       roomTerrain: terrain,
       roomController: roomObjects.controller,
       gameTime: time,
-      bulk: bulk("rooms.objects"),
+      bulk: changes,
       bulkUsers: bulk("users"),
+      flags: [],
       stats,
       eventLog,
     };
+    if (startTime !== undefined) roomIntents(userId, result.intentsList.room ?? {}, scope);
     const creeps = Object.values(userObjects).filter(({ type }) => type === "creep");
     for (const [id, object] of Object.entries(userObjects)) {
       const repair = result.intentsList[id]?.repair;
       if (object.type === "tower" && repair) towerRepair(object, repair, scope);
+      if (startTime !== undefined && object.type === "spawn") spawnIntents(object, result.intentsList[id] ?? {}, scope);
     }
     movement.init(roomObjects, terrain);
-    for (const object of creeps) creepIntents(object, result.intentsList[object._id] ?? {}, scope);
-    movement.check();
     for (const object of creeps) {
-      movement.execute(object, scope);
-      fatigue(object, -2 * object.body.filter(({ type }) => type === "move").length, scope);
-      delete object._fatigue;
-      delete object._oldFatigue;
+      if (roomObjects[object._id]) creepIntents(object, result.intentsList[object._id] ?? {}, scope);
     }
-    inspect(index, result.intentsList, JSON.parse(userMemory.data));
+    movement.check();
+    if (startTime !== undefined) {
+      scope.energyAvailable = Object.values(roomObjects)
+        .filter(({ type }) => type === "spawn" || type === "extension")
+        .reduce((total, object) => total + (object.store.energy ?? 0), 0);
+      for (const object of Object.values(roomObjects)) {
+        if (!removed.has(object._id) && !inserted.has(object)) roomTicks[object.type]?.(object, scope);
+      }
+      for (const [id, object] of Object.entries(roomObjects)) {
+        if (removed.has(id) || inserted.has(object)) delete roomObjects[id];
+      }
+      let insertIndex = 0;
+      for (const object of inserted) roomObjects[`object-${time}-${insertIndex++}`] = object;
+    } else {
+      for (const object of creeps) {
+        movement.execute(object, scope);
+        fatigue(object, -2 * object.body.filter(({ type }) => type === "move").length, scope);
+        delete object._fatigue;
+        delete object._oldFatigue;
+      }
+    }
+    if (inspect(index, result.intentsList, JSON.parse(userMemory.data))) break;
   }
   vm.clear(userId);
 }
@@ -361,12 +411,13 @@ async function checkRcl4Migration(careNeeded) {
     ...fixture(),
     builder: creep("builder", 31, 32, builderBody, 100),
     long: creep("long", 26, 15, longBody, 400),
-    short: creep("short", 32, 33, longBody, 0),
+    short: careNeeded ? creep("short", 26, 15, longBody, 400) : creep("short", 32, 33, longBody, 0),
     westUp: creep("westUp", 24, 13, upgraderBody, 10),
     eastUp: creep("eastUp", 25, 13, upgraderBody, 10),
     rawExtension: { ...site("extension", 32, 33, 0), progressTotal: 3000 },
     partlyBuiltRoad: site("road", 32, 32, 250),
   };
+  if (careNeeded) Object.assign(objects.long, { x: 30, y: 32 });
   Object.assign(objects.controller, { level: 4, progress: 0, downgradeTime: careNeeded ? 1100 : 10100 });
   const memory = {
     builder: { role: "Builder", room },
@@ -378,13 +429,25 @@ async function checkRcl4Migration(careNeeded) {
   await run(objects, memory, 3, (tick, intents) => {
     assert.ok(!intents.eastUp?.upgradeController, "迁移期间只允许一名 Upgrader 工作");
     assert.equal(!!intents.westUp?.upgradeController, careNeeded, "按降级计时决定是否升级");
-    if (tick > 0) assert.equal(intents.builder?.build?.id, "rawExtension", "短驳让位后优先建 Extension，哪怕道路接近完工");
+    if (tick > 0 || careNeeded) assert.equal(intents.builder?.build?.id, "rawExtension", "优先建 Extension，哪怕道路接近完工");
     assert.equal(objects.partlyBuiltRoad.progress, 250);
-    assert.equal(objects.rawExtension.progress, tick * 15);
+    assert.equal(objects.rawExtension.progress, (tick + Number(careNeeded)) * 15);
     if (tick === 0) {
-      assert.deepEqual([objects.short.x, objects.short.y], [33, 33], "短驳让出 RAW 的 Extension 格");
+      if (!careNeeded) assert.deepEqual([objects.short.x, objects.short.y], [33, 33], "短驳让出 RAW 的 Extension 格");
+      else assert.equal(intents.short?.transfer?.id, "feed", "由矿驳负责补控制器箱");
       assert.equal(objects.feed.store.energy, careNeeded ? 50 : 0, "保底补给最多 50 energy");
     }
+  });
+}
+
+async function checkMigrationParking() {
+  const objects = { ...fixture(), feeder: creep("feeder", 27, 33, longBody, 0) };
+  objects.controller.level = 4;
+  objects.hub.store.energy = 50;
+  const memory = { feeder: { role: "Carrier", room, logisticsJob: "builder-carrier" } };
+  await run(objects, memory, 1, (_, intents) => {
+    assert.ok(intents.feeder?.move, "空载供料员必须让出尚未建成的 RCL4 道路");
+    assert.notDeepEqual([objects.feeder.x, objects.feeder.y], [27, 33]);
   });
 }
 
@@ -441,6 +504,49 @@ async function checkRcl4Supply() {
   );
 }
 
+async function checkShortCarrierUnloading() {
+  const eastObjects = {
+    ...fixture(),
+    north: container(30, 31, 350),
+    storage: { ...productionStructure("storage", 29, 33, 0), storeCapacity: 1000000 },
+    short: creep("short", 30, 32, longBody, 400),
+  };
+  delete eastObjects.storage.storeCapacityResource;
+  eastObjects.controller.level = 4;
+  eastObjects.hub.store.energy = 700;
+  const eastMemory = { short: { role: "Carrier", room, logisticsJob: "mine-carrier", logisticsCargoMine: "mine-east" } };
+  const eastTargets = ["north", "hub", "storage"];
+  await run(
+    eastObjects,
+    eastMemory,
+    eastTargets.length,
+    (tick, intents) => {
+      assert.equal(intents.short?.transfer?.id, eastTargets[tick], "东矿在同一卸货位依次补容器和 Storage");
+      assert.deepEqual([eastObjects.short.x, eastObjects.short.y], [30, 32], "东矿卸货不应绕到旧的短驳卸货位");
+    },
+    { rcl4LayoutComplete: true },
+  );
+
+  const westObjects = {
+    ...fixture(),
+    storage: { ...productionStructure("storage", 29, 33, 0), storeCapacity: 1000000 },
+    short: creep("short", 28, 34, longBody, 400),
+  };
+  delete westObjects.storage.storeCapacityResource;
+  westObjects.controller.level = 4;
+  const westMemory = { short: { role: "Carrier", room, logisticsJob: "mine-carrier", logisticsCargoMine: "mine-west" } };
+  await run(
+    westObjects,
+    westMemory,
+    1,
+    (_, intents) => {
+      assert.equal(intents.short?.transfer?.id, "storage", "西矿在专用卸货位把整车能量交给 Storage");
+      assert.deepEqual([westObjects.short.x, westObjects.short.y], [28, 34], "西矿卸货使用 28,34");
+    },
+    { rcl4LayoutComplete: true },
+  );
+}
+
 async function checkRcl4Recovery() {
   const recoveryBody = [...Array.from({ length: 6 }, () => "carry"), ...Array.from({ length: 6 }, () => "move")];
   const objects = {
@@ -482,7 +588,7 @@ async function checkRcl4Recovery() {
   });
 }
 
-async function checkMigrationStaffing() {
+async function checkMigrationStaffing(hubEnergy) {
   const objects = {
     ...fixture(),
     westBox: container(30, 39, 1994),
@@ -499,7 +605,7 @@ async function checkMigrationStaffing() {
     extension: { ...site("extension", 32, 33, 950), progressTotal: 3000 },
   };
   Object.assign(objects.controller, { level: 4, downgradeTime: 40100 });
-  objects.hub.store.energy = 2000;
+  objects.hub.store.energy = hubEnergy;
   objects.feed.store.energy = 520;
   const memory = {
     westMiner: { role: "Harvester", room, logisticsJob: "mine-west" },
@@ -513,14 +619,87 @@ async function checkMigrationStaffing() {
   };
   await run(objects, memory, 3, (tick, intents, snapshot) => {
     const order = intents.spawn?.createCreep;
-    assert.equal(snapshot.creeps[order?.name]?.role, "Builder", "无大堆掉落也应补第二名 Builder");
+    assert.equal(snapshot.creeps[order?.name]?.role, "Builder", "中转库存不影响第二名 Builder 孵化");
     assert.deepEqual(order.body, ["work", "work", "work", "work", "work", "carry", "move"]);
     if (tick === 0) {
-      assert.equal(intents.loadedRecovery?.transfer?.id, "builder", "中央箱满时先把余货交给 Builder");
+      assert.equal(intents.loadedRecovery?.transfer?.id, "builder", "回收员先把余货交给工位");
       assert.ok(!intents.emptyRecovery?.withdraw, "空载退场时将墓碑留给常规运输");
     }
     if (tick === 2) assert.equal(objects.loadedRecovery.store.energy, 0, "回收员交完货再退场");
   });
+}
+
+async function checkLiveMigration() {
+  assert.ok(!liveRoom.roomMemory?.rcl4LayoutComplete, "起点必须是尚未迁移完成的房间");
+  const owner = liveRoom.objects.find(({ type }) => type === "spawn").user;
+  const objects = Object.fromEntries(
+    liveRoom.objects.map((object) => {
+      if (object.user === owner) object.user = userId;
+      return [object.type === "controller" ? "controller" : object._id, object];
+    }),
+  );
+  let completedAt;
+  let retiredAt;
+  let simultaneousBuilds = 0;
+  const mined = new Set();
+  const supplied = new Set();
+  const fullMineTicks = new Map();
+  const mines = [
+    [30, 39, "mine-west"],
+    [35, 38, "mine-east"],
+  ];
+  await run(
+    objects,
+    liveRoom.memory,
+    7000,
+    (tick, intents, snapshot) => {
+      const creeps = Object.values(objects).filter(({ type }) => type === "creep");
+      const active = creeps.filter(({ spawning }) => !spawning);
+      const builders = creeps.filter((creep) => snapshot.creeps[creep.name]?.role === "Builder");
+      assert.ok(builders.length <= 2, "孵化中的 Builder 也应计入配额");
+      const mineCarrier = active.find((creep) => snapshot.creeps[creep.name]?.logisticsJob === "mine-carrier");
+      const builderCarrier = creeps.find((creep) => snapshot.creeps[creep.name]?.logisticsJob === "builder-carrier");
+      if (builders.filter((creep) => intents[creep._id]?.build).length === 2) simultaneousBuilds++;
+      for (const [x, y, job] of mines) {
+        const box = findBox(objects, x, y);
+        if (box && intents[mineCarrier?._id]?.withdraw?.id === box._id) mined.add(job);
+        if (tick < 300 || completedAt !== undefined || !box || box.store.energy < 1990) continue;
+        const miner = active.find((creep) => snapshot.creeps[creep.name]?.logisticsJob === job);
+        if (miner && objects[snapshot.creeps[miner.name].sourceId]?.energy > 0 && !intents[miner._id]?.harvest) {
+          fullMineTicks.set(job, (fullMineTicks.get(job) ?? 0) + 1);
+        }
+      }
+      const delivery = intents[builderCarrier?._id]?.transfer?.id;
+      if (delivery && builders.some((creep) => creep._id === delivery)) supplied.add(delivery);
+      if (snapshot.rooms?.[room]?.rcl4LayoutComplete) {
+        completedAt ??= tick;
+        if (!builderCarrier && builders.length <= 1) retiredAt = tick;
+      }
+      if (tick > 0 && tick % 1000 === 0) {
+        const sites = Object.values(objects)
+          .filter(({ type }) => type === "constructionSite")
+          .map(({ structureType, x, y, progress }) => ({ structureType, x, y, progress }));
+        console.log(JSON.stringify({ tick, sites, fullMineTicks: Object.fromEntries(fullMineTicks) }));
+      }
+      return retiredAt !== undefined;
+    },
+    liveRoom.roomMemory ?? {},
+    liveRoom.time,
+  );
+  console.log(
+    JSON.stringify({
+      completedAt,
+      retiredAt,
+      simultaneousBuilds,
+      mined: [...mined],
+      buildersSupplied: supplied.size,
+      fullMineTicks: Object.fromEntries(fullMineTicks),
+    }),
+  );
+  assert.equal(mined.size, 2, "矿驳必须收两矿");
+  assert.ok(supplied.size >= 2 && simultaneousBuilds > 0, "供料 Carrier 必须服务两名 Builder，且两人能同时施工");
+  assert.equal(fullMineTicks.size, 0, "运输稳定后，矿工应能继续开采而不因满箱停工");
+  assert.ok(retiredAt !== undefined, "布局完工后须收回额外 Builder 和供料 Carrier");
 }
 
 async function checkCarrierSupport() {
@@ -644,12 +823,15 @@ async function main() {
   if (!scenario || scenario === "rcl4-migration") {
     await checkRcl4Migration(false);
     await checkRcl4Migration(true);
+    await checkMigrationParking();
     await checkRcl4Supply();
-    console.log("rcl4-migration: extension priority, parking, controller upkeep and all three loading docks verified");
+    await checkShortCarrierUnloading();
+    console.log("rcl4-migration: extension priority, parking, controller upkeep and short-carrier unloading verified");
   }
   if (!scenario || scenario === "rcl4-recovery") {
     await checkRcl4Recovery();
-    await checkMigrationStaffing();
+    await checkMigrationStaffing(50);
+    await checkMigrationStaffing(2000);
     console.log("rcl4-recovery: concurrent pickup, building, spawn refill and staffing limit verified");
   }
   if (!scenario || scenario === "carrier-support") {
@@ -660,6 +842,7 @@ async function main() {
     await checkStationaryBuilder();
     console.log("stationary-builder: one MOVE, container refill and repeat carrier delivery verified");
   }
+  if (scenario === "live-migration") await checkLiveMigration();
 }
 
 main();

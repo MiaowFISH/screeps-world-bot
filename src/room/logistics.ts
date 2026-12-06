@@ -23,7 +23,6 @@ import { decayRepairEnergy } from "./tower.js";
 export { BUILDER_WORK_RANGE } from "./builderStations.js";
 export const MIGRATION_CONTROLLER_ENERGY = 50;
 const MIGRATION_DOWNGRADE_BUFFER = 2000;
-const SECOND_BUILDER_STOCK = 800;
 const RECOVERY_CARRIER_MIN_DROP = 2400;
 export const TOWER_CARRIER_STOP_REPAIR_ENERGY = 1000;
 export const TOWER_CARRIER_HUB_RESERVE = 600;
@@ -73,7 +72,9 @@ export { sameTile } from "./logisticsLayout.js";
 /** 空载长驳到达装货位后，本 tick 留在原地等货或取能。 */
 export function parkedControllerCarrierTile(logistics: LogisticsState | undefined): Coord | undefined {
   const carrier = logistics?.workers.get("controller-carrier")?.[0];
-  if (logistics?.controllerNeedsDelivery && carrier?.store.getUsedCapacity() === 0 && sameTile(carrier.pos, logistics.longLoad)) return logistics.longLoad;
+  if (logistics?.controllerNeedsDelivery && !logistics.migrating && carrier?.store.getUsedCapacity() === 0 && sameTile(carrier.pos, logistics.longLoad)) {
+    return logistics.longLoad;
+  }
 }
 
 export function collectLogistics(state: RoomState): LogisticsState | undefined {
@@ -154,7 +155,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   const towerSupply = tower && { tower, repairEnergy: decayRepairEnergy(tower, state.damagedStructures) };
   const builderLimit = migrating ? 2 : 1;
   const builderStations =
-    rcl4Action && !controllerSite
+    rcl4Action && (migrating || !controllerSite)
       ? planBuilderStations(state, { builders, builderLimit, builderSites, builderRepair, layout, longLoad, migrating, recoveryDrop, hub, northBox, storage })
       : undefined;
   return {
@@ -193,7 +194,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
 export function getLogisticsBody(job: LogisticsJob | CreepRole.BUILDER, capacity: number, maxTier: boolean): BodyPartConstant[] {
   if (job === "controller-carrier") return getCarrierBody(maxTier ? 8 : 7, 4, capacity);
   if (job === "mine-carrier") return getCarrierBody(6, 3, capacity);
-  if (job === "recovery-carrier") return getCarrierBody(6, 6, capacity);
+  if (job === "builder-carrier" || job === "recovery-carrier") return getCarrierBody(6, 6, capacity);
   if (job === "tower-carrier") return getCarrierBody(2, 1, capacity);
   if (job === "mine-east" || job === "mine-west") return [WORK, WORK, WORK, WORK, WORK, ...(maxTier ? [CARRY] : []), MOVE];
   if (job === CreepRole.BUILDER) return [WORK, WORK, WORK, CARRY, CARRY, MOVE];
@@ -264,24 +265,23 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   if (logistics.controllerSite && logistics.builders.length === 0 && !pendingBuilder) return { role: CreepRole.BUILDER };
   if (logistics.migrating) {
     const job = logistics.maintenanceUpgrader;
-    const needsControllerDelivery = logistics.controllerBox ? logistics.controllerBox.store[RESOURCE_ENERGY] < 5 : !!logistics.controllerSite;
-    if (logistics.keepController && needsControllerDelivery && needsWorker(logistics, "controller-carrier", 60)) {
-      return { role: CreepRole.CARRIER, job: "controller-carrier" };
-    }
     const needsUpgrader = job && needsWorker(logistics, job, 75);
     if (logistics.keepController && needsUpgrader) return { role: CreepRole.UPGRADER, job };
     const builders = logistics.builders.length + state.spawningMemories.filter(({ role }) => role === CreepRole.BUILDER).length;
     const dropped = logistics.recoveryDrop?.amount ?? 0;
     const workPlanned = logistics.builderSites.length > 0 || logistics.rcl4Action?.kind === "build";
-    const buffered = (logistics.hub?.store[RESOURCE_ENERGY] ?? 0) + (logistics.storage?.store[RESOURCE_ENERGY] ?? 0);
-    if (
-      builders === 0 ||
-      (builders < (logistics.builderLimit ?? 1) && workPlanned && (buffered >= SECOND_BUILDER_STOCK || dropped >= RECOVERY_CARRIER_MIN_DROP))
-    ) {
-      return { role: CreepRole.BUILDER };
-    }
+    if (builders === 0 || (workPlanned && builders < (logistics.builderLimit ?? 1))) return { role: CreepRole.BUILDER };
     if (dropped >= RECOVERY_CARRIER_MIN_DROP && !logistics.workers.has("recovery-carrier") && !logistics.pending.has("recovery-carrier")) {
       return { role: CreepRole.CARRIER, job: "recovery-carrier" };
+    }
+    if (
+      workPlanned &&
+      !logistics.workers.has("recovery-carrier") &&
+      !logistics.pending.has("recovery-carrier") &&
+      needsWorker(logistics, "builder-carrier", 45) &&
+      needsWorker(logistics, "controller-carrier", 45)
+    ) {
+      return { role: CreepRole.CARRIER, job: "builder-carrier" };
     }
     if (needsUpgrader) return { role: CreepRole.UPGRADER, job };
     return;

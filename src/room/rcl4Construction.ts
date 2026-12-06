@@ -1,12 +1,11 @@
 import { E28S57_LOGISTICS, MINE_JOBS, sameTile } from "./logisticsLayout.js";
-import { RCL4_EXTENSIONS, RCL4_NORTH_BOX, RCL4_ROADS, RCL4_ROOM, RCL4_STORAGE } from "./rcl4Layout.js";
+import { RCL4_EXTENSIONS, RCL4_NORTH_BOX, RCL4_ROADS, RCL4_ROAD_KEYS, RCL4_ROOM, RCL4_STORAGE } from "./rcl4Layout.js";
 import type { RoomState } from "./roomState.js";
 
 const RETIRED_EXTENSIONS = [{ x: 28, y: 29 }, { x: 29, y: 30 }, RCL4_NORTH_BOX];
 const CONTAINERS = [E28S57_LOGISTICS.hub, E28S57_LOGISTICS.controllerBox, ...MINE_JOBS.map((job) => E28S57_LOGISTICS.mines[job].box), RCL4_NORTH_BOX];
 const key = ({ x, y }: { x: number; y: number }) => `${x},${y}`;
 const extensionKeys = new Set(RCL4_EXTENSIONS.map(key));
-const roadKeys = new Set(RCL4_ROADS.map(key));
 const storageKey = key(RCL4_STORAGE);
 
 export type Rcl4Action =
@@ -29,7 +28,7 @@ export function nextRcl4Action(state: RoomState): Rcl4Action | undefined {
     const cell = key(pos);
     if (structureType === STRUCTURE_STORAGE) return cell !== storageKey;
     if (structureType === STRUCTURE_EXTENSION) return !extensionKeys.has(cell);
-    if (structureType === STRUCTURE_ROAD) return !roadKeys.has(cell);
+    if (structureType === STRUCTURE_ROAD) return !RCL4_ROAD_KEYS.has(cell);
     return structureType === STRUCTURE_CONTAINER && (extensionKeys.has(cell) || cell === storageKey);
   });
   if (obsoleteSite) return { kind: "remove", site: obsoleteSite };

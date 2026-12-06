@@ -88,3 +88,5 @@ export const RCL4_ROADS: readonly Coord[] = [
   { x: 28, y: 28 },
   { x: 29, y: 29 },
 ];
+
+export const RCL4_ROAD_KEYS: ReadonlySet<string> = new Set(RCL4_ROADS.map(({ x, y }) => `${x},${y}`));

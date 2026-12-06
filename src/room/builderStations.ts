@@ -2,13 +2,12 @@ import { collectBlockingConstructionSiteKeys, findStaticBlockerKeys } from "../u
 import { pickBuildTargetId, type Coord } from "./build.js";
 import type { LogisticsState } from "./logistics.js";
 import { MINE_JOBS, UPGRADE_JOBS } from "./logisticsLayout.js";
-import { RCL4_EXTENSIONS, RCL4_NORTH_LOAD, RCL4_ROADS, RCL4_STORAGE, RCL4_STORAGE_DOCKS } from "./rcl4Layout.js";
+import { RCL4_EXTENSIONS, RCL4_NORTH_LOAD, RCL4_ROAD_KEYS, RCL4_STORAGE, RCL4_STORAGE_DOCKS } from "./rcl4Layout.js";
 import { findBlockingStructures, type RoomState } from "./roomState.js";
 
 export const BUILDER_WORK_RANGE = 3;
 const key = ({ x, y }: Coord) => `${x},${y}`;
 const range = (a: Coord, b: Coord) => Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y));
-const plannedRoads = new Set(RCL4_ROADS.map(key));
 
 export interface BuilderStation {
   builder: Creep;
@@ -76,7 +75,7 @@ export function planBuilderStations(state: RoomState, input: StationInputs): Bui
     };
     const previous = builder.memory.builderStation;
     let pos = previous && valid(previous, true) ? previous : undefined;
-    if (!pos && valid(builder.pos) && !roads.has(current) && !plannedRoads.has(current)) pos = { x: builder.pos.x, y: builder.pos.y };
+    if (!pos && valid(builder.pos) && !roads.has(current) && !RCL4_ROAD_KEYS.has(current)) pos = { x: builder.pos.x, y: builder.pos.y };
     if (!pos) {
       const candidates: Array<{ point: Coord; score: number }> = [];
       for (let y = target.pos.y - BUILDER_WORK_RANGE; y <= target.pos.y + BUILDER_WORK_RANGE; y += 1) {
@@ -84,7 +83,7 @@ export function planBuilderStations(state: RoomState, input: StationInputs): Bui
           const point = { x, y };
           if (!valid(point)) continue;
           const cell = key(point);
-          const road = roads.has(cell) || plannedRoads.has(cell);
+          const road = roads.has(cell) || RCL4_ROAD_KEYS.has(cell);
           const supplied = depots.some((depot) => range(point, depot.pos) <= 1) || (!!input.recoveryDrop && range(point, input.recoveryDrop.pos) <= 1);
           candidates.push({ point, score: Number(road) * 100 + Number(!supplied) * 50 + range(point, builder.pos) });
         }

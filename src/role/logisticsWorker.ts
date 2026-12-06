@@ -4,13 +4,15 @@ import { SPAWN_ENERGY_RESERVE } from "../room/energy.js";
 import { BUILDER_WORK_RANGE, refillAmount, withdrawFromHub, type LogisticsState } from "../room/logistics.js";
 import type { MineJob, UpgradeJob } from "../room/logisticsLayout.js";
 import { harvestAtSpot } from "../room/mining.js";
+import { RCL4_ROAD_KEYS } from "../room/rcl4Layout.js";
 import type { RoomState } from "../room/roomState.js";
 import { CreepRole } from "../types.js";
 import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
+import { runBuilderCarrier } from "./builderCarrier.js";
 import { moveToTile, runControllerCarrier, runMineCarrier } from "./carrier.js";
-import { builderDepotStock, runCarrierSupport, withdrawBuilderEnergy } from "./carrierSupport.js";
+import { builderDepotStock, runCarrierSupport, unloadMinerals, withdrawBuilderEnergy } from "./carrierSupport.js";
 import { isWorking } from "./energy.js";
-import { recycleRecoveryWorker, runRecoveryCarrier } from "./recovery.js";
+import { recycleRecoveryWorker, retireCarrier, runRecoveryCarrier } from "./recovery.js";
 import { runTowerCarrier } from "./towerCarrier.js";
 
 function runUpgrader(creep: Creep, logistics: LogisticsState, job: UpgradeJob, box: StructureContainer, controller: StructureController): void {
@@ -91,7 +93,7 @@ function runStationaryBuilder(creep: Creep, state: RoomState, logistics: Logisti
   if (!station) {
     if (!active && creep.store.getUsedCapacity() === 0) recycleRecoveryWorker(creep, state);
     else if (!active) runCarrierSupport(creep, state, logistics);
-    else parkCreepOffRoad(creep, blueprintRoadKeys(creep.room.name));
+    else parkCreepOffRoad(creep, RCL4_ROAD_KEYS);
     return;
   }
   if (!moveToTile(creep, station.pos)) return;
@@ -133,6 +135,16 @@ export function runLogisticsWorker(creep: Creep, state: RoomState): boolean {
     runTowerCarrier(creep, state, logistics);
     return true;
   }
+  if (job === "builder-carrier" || (job === "controller-carrier" && logistics.migrating)) {
+    delete creep.memory.controllerLoading;
+    delete creep.memory.controllerDeliveryAt;
+    const feeder = logistics.workers.get("builder-carrier")?.[0] ?? logistics.workers.get("controller-carrier")?.[0];
+    if (!logistics.migrating) retireCarrier(creep, state, logistics);
+    else if (feeder === creep) {
+      if (job !== "controller-carrier" || !unloadMinerals(creep, state, logistics)) runBuilderCarrier(creep, logistics);
+    } else parkCreepOffRoad(creep, RCL4_ROAD_KEYS);
+    return true;
+  }
   if (job === "controller-carrier" || job === "mine-carrier") {
     if (logistics.workers.get(job)?.[0] !== creep) {
       if (job === "controller-carrier") moveToTile(creep, logistics.layout.carrierWait);
@@ -152,7 +164,7 @@ export function runLogisticsWorker(creep: Creep, state: RoomState): boolean {
   if (creep.memory.role === CreepRole.UPGRADER && logistics.migrating && !logistics.keepController) return true;
   if (creep.memory.role === CreepRole.BUILDER && (logistics.hub || logistics.rcl4Action)) {
     const primary = logistics.builders[0] === creep;
-    if (logistics.rcl4Action && !logistics.controllerSite) {
+    if (logistics.builderStations) {
       const active = logistics.builders.indexOf(creep) < (logistics.builderLimit ?? 1);
       runStationaryBuilder(creep, state, logistics, active);
     } else if (primary && logistics.hub) runBuilder(creep, state, logistics, logistics.hub);

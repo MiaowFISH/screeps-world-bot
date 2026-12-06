@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { DEFENSE_REPAIR_CAP, TOWER_DEFENSE_REPAIR_MIN_ENERGY, TOWER_REPAIR_MIN_ENERGY, chooseTowerAction, getDefenseRepairCap, pickRepairTarget } from "../src/room/tower";
+import {
+  DEFENSE_REPAIR_CAP,
+  TOWER_DEFENSE_REPAIR_MIN_ENERGY,
+  TOWER_REPAIR_MIN_ENERGY,
+  chooseTowerAction,
+  getDefenseRepairCap,
+  pickRepairTarget,
+} from "../src/room/tower";
 
 describe("chooseTowerAction", () => {
   it("always attacks when a hostile exists", () => {
@@ -76,7 +83,9 @@ describe("pickRepairTarget tiers", () => {
     expect(pickRepairTarget(walls, { energy: TOWER_DEFENSE_REPAIR_MIN_ENERGY - 1 })).toBeUndefined();
     expect(pickRepairTarget(walls, { energy: TOWER_DEFENSE_REPAIR_MIN_ENERGY })?.id).toBe("rampart");
     // 达到 cap 的防御设施不再占用 tower。
-    expect(pickRepairTarget([{ id: "full-wall", structureType: STRUCTURE_WALL, hits: DEFENSE_REPAIR_CAP, hitsMax: 200_000 }], { energy: 1000 })).toBeUndefined();
+    expect(
+      pickRepairTarget([{ id: "full-wall", structureType: STRUCTURE_WALL, hits: DEFENSE_REPAIR_CAP, hitsMax: 200_000 }], { energy: 1000 }),
+    ).toBeUndefined();
   });
 
   it("uses an RCL-based defense cap and honors an explicit override", () => {
