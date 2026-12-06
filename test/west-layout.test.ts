@@ -1,6 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { nextWestProject, WEST_HUB, WEST_MINES, WEST_ROAD_KEYS, WEST_SPAWN, westProjectKey, westTileKey, type WestProject } from "../src/room/westLayout";
+import {
+  nextWestProject,
+  WEST_CONTROLLER,
+  WEST_HUB,
+  WEST_KEEPER_HARVEST,
+  WEST_KEEPER_UPGRADE,
+  WEST_MINES,
+  WEST_ROAD_KEYS,
+  WEST_SPAWN,
+  WEST_UPGRADE_STANDS,
+  westProjectKey,
+  westTileKey,
+  type WestProject,
+} from "../src/room/westLayout";
 
 describe("west room layout", () => {
   it("opens local production in RCL1 and respects each extension limit", () => {
@@ -26,5 +39,16 @@ describe("west room layout", () => {
     for (const { type } of projects) totals.set(type, (totals.get(type) ?? 0) + 1);
     expect(Object.fromEntries(totals)).toEqual({ container: 4, road: 79, spawn: 1, extension: 20, tower: 1, storage: 1 });
     expect(new Set(projects.filter(({ type }) => type === "road").map(westTileKey))).toEqual(WEST_ROAD_KEYS);
+  });
+
+  it("places the keeper harvest and upgrade tiles on their intended targets", () => {
+    const source = WEST_MINES["mine-east"].source;
+    expect(Math.max(Math.abs(WEST_KEEPER_HARVEST.x - source.x), Math.abs(WEST_KEEPER_HARVEST.y - source.y))).toBe(1);
+    expect(WEST_KEEPER_HARVEST).not.toEqual(WEST_MINES["mine-east"].box);
+
+    const distance = Math.max(Math.abs(WEST_KEEPER_UPGRADE.x - WEST_CONTROLLER.x), Math.abs(WEST_KEEPER_UPGRADE.y - WEST_CONTROLLER.y));
+    expect(distance).toBeLessThanOrEqual(3);
+    expect(distance).toBeGreaterThan(0);
+    expect(WEST_UPGRADE_STANDS).not.toContainEqual(WEST_KEEPER_UPGRADE);
   });
 });

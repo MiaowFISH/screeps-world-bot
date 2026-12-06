@@ -1,5 +1,6 @@
 import { CreepRole, type WestJob } from "../types.js";
-import { getBodyCost, getCarrierBody, getCreepBody } from "../utils/body.js";
+import { getBodyCost, getCarrierBody, getControllerKeeperBody, getCreepBody } from "../utils/body.js";
+import { needsControllerMaintenance } from "./controllerMaintenance.js";
 import { SPAWN_ENERGY_RESERVE } from "./energy.js";
 import { sameTile, type MineJob } from "./logisticsLayout.js";
 import type { RoomState } from "./roomState.js";
@@ -15,6 +16,7 @@ export interface WestEconomy {
   hub?: StructureContainer;
   controllerBox?: StructureContainer;
   upgraders: Creep[];
+  keepers: Creep[];
   builders: Creep[];
 }
 
@@ -32,6 +34,7 @@ export function collectWestEconomy(state: RoomState): WestEconomy {
     hub: boxAt(WEST_HUB),
     controllerBox: boxAt(WEST_CONTROLLER_BOX),
     upgraders: live.filter(({ memory }) => memory.role === CreepRole.UPGRADER).sort((left, right) => left.name.localeCompare(right.name)),
+    keepers: live.filter(({ memory }) => memory.role === CreepRole.KEEPER),
     builders: live.filter(({ memory }) => memory.role === CreepRole.BUILDER),
   };
 }
@@ -54,13 +57,23 @@ function nextAssignment(state: RoomState, economy: WestEconomy): WestAssignment 
     (economy.hub.store[RESOURCE_ENERGY] > 0 ||
       WEST_MINE_JOBS.some((mine) => economy.mines[mine]?.box && liveInJob("miner", mine) && liveInJob("mine-carrier", mine)));
   if (!localSupply && !hasJob("bootstrap-harvester")) return { role: CreepRole.HARVESTER, job: "bootstrap-harvester", emergency: true };
+
+  const controller = state.room.controller;
+  const rcl = controller?.level ?? 1;
+  const upgraders = economy.upgraders.length + state.spawningMemories.filter(({ role }) => role === CreepRole.UPGRADER).length;
+  const keepers = economy.keepers.length + state.spawningMemories.filter(({ westJob }) => westJob === "controller-keeper").length;
+  const downgradeCap = controller ? (CONTROLLER_DOWNGRADE[controller.level] ?? 0) : 0;
+  const maintenanceNeeded = controller?.my === true && needsControllerMaintenance(controller.ticksToDowngrade, downgradeCap);
+  const keeperOnDuty = keepers > 0 && maintenanceNeeded;
+  if (maintenanceNeeded && keepers === 0 && upgraders === 0) {
+    return { role: CreepRole.KEEPER, job: "controller-keeper", emergency: true };
+  }
+
   if (economy.hub && !hasJob("hub-carrier")) return { role: CreepRole.CARRIER, job: "hub-carrier" };
 
-  const rcl = state.room.controller?.level ?? 1;
-  const upgraders = economy.upgraders.length + state.spawningMemories.filter(({ role }) => role === CreepRole.UPGRADER).length;
   for (const mine of WEST_MINE_JOBS) {
     if (!economy.hub || !economy.mines[mine]?.box) continue;
-    if (mine === "mine-east" && upgraders === 0) return { role: CreepRole.UPGRADER };
+    if (mine === "mine-east" && upgraders === 0 && !keeperOnDuty) return { role: CreepRole.UPGRADER };
     if (!hasJob("miner", mine)) return { role: CreepRole.HARVESTER, job: "miner", mine };
     if (!hasJob("mine-carrier", mine)) return { role: CreepRole.CARRIER, job: "mine-carrier", mine };
   }
@@ -70,10 +83,11 @@ function nextAssignment(state: RoomState, economy: WestEconomy): WestAssignment 
   if (needsBuilder && economy.builders.length === 0 && !state.spawningMemories.some(({ role }) => role === CreepRole.BUILDER))
     return { role: CreepRole.BUILDER };
   const upgraderTarget = economy.controllerBox && rcl >= 3 ? WEST_UPGRADE_STANDS.length : 1;
-  if (upgraders < upgraderTarget) return { role: CreepRole.UPGRADER };
+  if (upgraders < upgraderTarget && !keeperOnDuty) return { role: CreepRole.UPGRADER };
 }
 
 function assignmentBody({ role, job }: WestAssignment, capacity: number): BodyPartConstant[] {
+  if (job === "controller-keeper") return getControllerKeeperBody(capacity);
   if (job === "miner") {
     const work = Math.min(5, Math.floor((capacity - 100) / 100));
     return work > 0 ? [...Array.from({ length: work }, () => WORK), CARRY, MOVE] : [];

@@ -1,6 +1,6 @@
 # TODO
 
-更新时间：2026-12-04
+更新时间：2026-12-07
 当前阶段：0，迭代链路
 
 当前状态：私有服 `W9N9` RCL5（30 extension / 2 tower / 1 storage，本轮新增的 10 extension + 1 tower 已建成，已恢复铺路）、`W10N11` RCL6（21 extension / 1 tower / 1 storage，19 个 extension 工地 + 1 个 tower 工地待建）；已观察到 12 部件 800 身体。MMO 已于 2026-12-03 respawn 到 `E28S57`（RCL2，controller (24,10)，spawn (27,32)，2 个 source 各 3000；当前 37 个已建成 road、5 个 road 工地、5 个 extension 已建成、1 个 container 工地 (31,32) 接近建成，其余 4 个 container 已从蓝图撤掉；已设 `Memory.rooms.E28S57.manualLayout=true`；固定蓝图已部署为 `src/room/blueprints.ts` 的 5 个 extension + 42 个 road + 1 个 container）；旧基地 `W22N19` 已被引擎列入 respawn-prohibited。
@@ -9,6 +9,7 @@
 
 - E28S57 分阶段物流已实现，并已用私有服引擎回放施工交接、固定升级、矿箱与短驳取货。待公开世界灰度观察。
 - E27S57 东北入口通道的 1 Builder + 分批 Carrier 已实现并通过私有服引擎回放（23 格 / 28,500 能量 / 约 1,300 tick 完成 / 约 1,360 tick 回收）。待公开世界灰度观察。
+- E27S57 控制器临时防降级 keeper 已实现并通过私有服引擎回放（母房增援、本地 Spawn、upgrader 在线三种路径）。待公开世界灰度观察。
 
 ## 下一步
 
@@ -22,6 +23,7 @@
 
 ## 已完成
 
+- [x] E27S57 控制器临时防降级 keeper（2026-12-07）：RCL1 满窗口 20,000 tick，计时降到 10,000 tick 时触发；专用身体 `1W2C2M`（300 能量，低能量退化 `1W1C1M` / 200），每次成功 `upgradeController` 固定恢复约 100 tick，保级平均只需 `0.01 energy/tick`。keeper 从东矿 `(39,26)` 采能，走到控制器 range 3 的专用站位 `(17,36)` 升级；无道路一轮约 320 tick，100 能量可把半窗口补回接近满窗口。没有 upgrader 时由本地 Spawn 或母房增援派 keeper；upgrader 在线后停止升级并自然退役，不再派新 keeper。`test/controller-keeper.test.ts`、`test/controller-maintenance.test.ts` 与 `test/scenarios/west-expansion.cjs` 的 `keeper` 场景覆盖
 - [x] E27S57 矿箱卸货回采（2026-12-07）：入口施工期间本地工地全部让行，矿箱建成后 Worker 若无工地可建，会把 `building=true` 的残余能量卸进本矿箱并恢复采矿；有工地时才从矿箱缓冲取能，避免满仓卸货后原地循环；`test/west-workers.test.ts` 与 `test/scenarios/west-expansion.cjs` 的 `mine-boxes` 场景覆盖
 - [x] E27S57 入口通道分批增援（2026-12-07）：Builder `8W2C8M`，Carrier `13C13M` 按已建进度 0% 3 辆、5% 5 辆、10% 7 辆、20% 8 辆；不再一次补满 11 辆。真实回放中 23 格全部完成，`westEntrance` 自动清除，班组回收，本地 Worker 0 次抢入口工地；`test/scenarios/west-expansion.cjs` 的 `entrance` 场景覆盖工地顺序、分批阵容、取能/交货和清理
 - [x] E28S57 蓝图 v2（2026-12-04）：按新 room planner JSON 更新为 5 extension + 42 road + 1 container (31,32)；新增 road (31,33)/(30,32)/(29,31)/(28,30)/(27,29)；另外四个 container (28,29)/(29,30)/(30,31)/(27,28) 已从蓝图撤掉，写入 `removedContainers` 只清理旧工地（每个 5000 能量，暂不建）；`nextBlueprintAction` 顺序为前 2 ext → 全部 road → 剩余 ext → container，container 允许 plain/swamp，其它蓝图外 container 工地保留；`blueprintPlanSignature` 纳入 container 数量，container 掉落后会重新规划；`test/blueprint.test.ts` 与 `test/build-plan.test.ts` 覆盖

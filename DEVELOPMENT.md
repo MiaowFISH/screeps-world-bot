@@ -399,7 +399,9 @@ ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nv
 
 东北入口通道是 `(48,7) → (38,7) → (26,19)` 的 23 格 road，共 28,500 能量。母房派 1 名 Builder `8W2C8M` 专用施工，Carrier 用 `13C13M`，按“已建 road + 当前工地进度”分批投放：0% 时 3 辆，5% 时补到 5 辆，10% 时补到 7 辆，20% 时补到 8 辆。8 辆比一次补满 11 辆省 3,900 能量（15,600 → 11,700），模拟完成时间慢约 7%；真实引擎回放约 1,300 tick 完成、约 1,360 tick 回收。施工期间 `planWestConstruction` 只铺入口蓝图，本地 Worker 跳过入口工地；完成后自动删除 `westEntrance` 标记并回收班组。删除 `Memory.rooms.E28S57.westExpansion` 时也会清掉该标记，恢复本地施工。
 
-私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、本地地图缓存中 `E28S57` 与 `E27S57` 的地形 JSON、西房蓝图，以及 MMO `E28S57` 的 `room-objects` 快照 JSON。可再传 `opening`、`mine-roads`、`handoff`、`mine-boxes` 或 `entrance` 单独运行开荒、铺路、交接、矿箱卸货回采或入口通道。
+控制器临时保级使用 `Keeper` 角色，避免在正式 upgrader 上线前把资源投进完整升级链路。默认身体 `1W2C2M`（300 能量），低能量退化 `1W1C1M`（200 能量）；`upgradeController` 每次成功动作固定恢复约 100 tick，与 WORK 数无关，所以 1 WORK 已足够，保级平均只需 `0.01 energy/tick`。RCL1 满窗口 20,000 tick，计时降到 10,000 tick（半窗口）时触发；keeper 从东矿 `(39,26)` 采能，走到控制器 range 3 的专用站位 `(17,36)` 升级。无道路路径成本 74，`1W2C2M` 空载去矿 48 tick、满载回控制器 122 tick、采满 50 tick、升级 100 tick，一轮约 320 tick；100 能量可把半窗口补回接近满窗口。没有 upgrader 时由本地 Spawn 或母房增援派 keeper；upgrader 在线后停止升级并自然退役，不再派新 keeper。
+
+私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、本地地图缓存中 `E28S57` 与 `E27S57` 的地形 JSON、西房蓝图，以及 MMO `E28S57` 的 `room-objects` 快照 JSON。可再传 `opening`、`mine-roads`、`handoff`、`mine-boxes`、`entrance` 或 `keeper` 单独运行开荒、铺路、交接、矿箱卸货回采、入口通道或控制器保级。
 
 ## 私有服链路体检
 

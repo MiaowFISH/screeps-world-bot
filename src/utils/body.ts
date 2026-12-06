@@ -58,6 +58,16 @@ export function getCarrierBody(carry: number, move: number, energy: number): Bod
   return [...Array.from({ length: cargo }, () => CARRY), ...Array.from({ length: parts - cargo }, () => MOVE)];
 }
 
+/**
+ * 临时保级 keeper：1 WORK 已足够，每次成功升级只恢复 100 tick，多 WORK 不会增加恢复量。
+ * 300 能量档带 2 CARRY，减少往返次数；200 能量档退化为最小可用身体。
+ */
+export function getControllerKeeperBody(capacity: number): BodyPartConstant[] {
+  if (capacity >= 300) return [WORK, CARRY, CARRY, MOVE, MOVE];
+  if (capacity >= 200) return [WORK, CARRY, MOVE];
+  return [];
+}
+
 export function getCreepBody(role: CreepRole, energy: number): BodyPartConstant[] {
   if (role === CreepRole.CARRIER) return getCarrierBody(energy >= 600 ? 8 : 7, 4, energy);
   const basicBody: BodyPartConstant[] = [WORK, CARRY, MOVE];

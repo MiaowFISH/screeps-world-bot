@@ -8,6 +8,7 @@ export const WEST_GATE = { x: 48, y: 7 };
 export const WEST_STAGING = { x: 27, y: 20 };
 export const WEST_SPAWN = { x: 24, y: 23 };
 export const WEST_HUB = { x: 25, y: 19 };
+export const WEST_CONTROLLER = { x: 14, y: 37 };
 export const WEST_CONTROLLER_BOX = { x: 17, y: 34 };
 export const WEST_CONTROLLER_DOCK = { x: 18, y: 33 };
 export const WEST_UPGRADE_STANDS = [WEST_CONTROLLER_BOX, { x: 16, y: 34 }, { x: 17, y: 35 }];
@@ -17,6 +18,12 @@ export const WEST_MINES = {
   "mine-west": { source: { x: 8, y: 21 }, box: { x: 7, y: 20 }, load: { x: 8, y: 19 }, unload: { x: 24, y: 19 } },
   "mine-east": { source: { x: 40, y: 26 }, box: { x: 39, y: 25 }, load: { x: 38, y: 24 }, unload: { x: 25, y: 20 } },
 };
+
+/** keeper 在东矿西侧采能，避开矿工使用的箱子格 (39,25)。 */
+export const WEST_KEEPER_HARVEST = { x: 39, y: 26 };
+
+/** keeper 的专用升级站位；在控制器 range 3 内，且不与现有 upgrader 站位重合。 */
+export const WEST_KEEPER_UPGRADE = { x: 17, y: 36 };
 
 export interface WestProject extends Coord {
   type: BuildableStructureConstant;

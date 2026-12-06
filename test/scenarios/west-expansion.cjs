@@ -459,6 +459,147 @@ async function checkMineBoxes() {
   console.log(`Both mine boxes received a full load and resumed harvesting: ${JSON.stringify(last)}`);
 }
 
+function keeperReport(memory) {
+  return Object.entries(memory.creeps)
+    .filter(([, unit]) => unit.westSupport === "controller-keeper" || unit.westJob === "controller-keeper")
+    .map(([name, unit]) => ({ name, role: unit.role, westSupport: unit.westSupport, westJob: unit.westJob }));
+}
+
+function prepareMotherKeeper(world) {
+  world[west]["west-controller"].downgradeTime = 100 + 10_000;
+}
+
+function prepareLocalKeeper(world, memory) {
+  delete world[west]["legacy-spawn"];
+  const spawn = {
+    _id: "west-spawn",
+    type: "spawn",
+    x: 24,
+    y: 23,
+    user: userId,
+    room: west,
+    name: "WestSpawn",
+    store: { energy: 300 },
+    storeCapacityResource: { energy: 300 },
+    hits: 5000,
+    hitsMax: 5000,
+  };
+  world[west][spawn._id] = spawn;
+  const bootstrap = unit("west-bootstrap", 25, 19, ["work", "carry", "move"], 0);
+  bootstrap._id = "west-bootstrap";
+  bootstrap.room = west;
+  world[west][bootstrap._id] = bootstrap;
+  memory.creeps["west-bootstrap"] = { room: west, role: "Harvester", westJob: "bootstrap-harvester" };
+  world[west]["west-controller"].downgradeTime = 100 + 10_000;
+}
+
+function prepareUpgraderKeeper(world, memory) {
+  prepareLocalKeeper(world, memory);
+  const upgrader = unit("west-upgrader", 22, 30, ["work", "carry", "move"], 50);
+  upgrader._id = "west-upgrader";
+  upgrader.room = west;
+  world[west][upgrader._id] = upgrader;
+  memory.creeps["west-upgrader"] = { room: west, role: "Upgrader" };
+}
+
+async function checkKeeperMother() {
+  let keeperName;
+  let keeperId;
+  let harvestAt;
+  let upgradeAt;
+  let healthyAt;
+  let last;
+  await run(
+    true,
+    1800,
+    (time, world, memory, intents) => {
+      const report = keeperReport(memory);
+      const keeper = report.find(({ westSupport }) => westSupport === "controller-keeper");
+      if (keeper) {
+        keeperName ??= keeper.name;
+        const creep = findCreep(world, keeper.name);
+        if (creep) {
+          keeperId ??= creep._id;
+          const actions = intents[creep._id] ?? {};
+          if (actions.harvest?.id === "east-mine") harvestAt ??= time;
+          if (actions.upgradeController?.id === "west-controller") upgradeAt ??= time;
+        }
+      }
+      const controller = world[west]["west-controller"];
+      const remaining = controller.downgradeTime - time;
+      if (remaining > 10_000) healthyAt ??= time;
+      last = { time, report, harvestAt, upgradeAt, healthyAt, level: controller.level, remaining };
+      return Boolean(keeperName && harvestAt !== undefined && upgradeAt !== undefined && healthyAt !== undefined);
+    },
+    prepareMotherKeeper,
+  );
+  assert(keeperName && keeperId, JSON.stringify({ keeperName, keeperId, last }));
+  assert(harvestAt !== undefined && upgradeAt !== undefined && healthyAt !== undefined, JSON.stringify({ last }));
+  assert(upgradeAt > harvestAt, JSON.stringify({ last }));
+  assert.equal(last.level, 1, JSON.stringify({ last }));
+  console.log(`Mother keeper ${keeperName} harvested at ${harvestAt}, upgraded at ${upgradeAt}, healthy at ${healthyAt}; level=${last.level}`);
+}
+
+async function checkKeeperLocal() {
+  let keeperName;
+  let harvestAt;
+  let upgradeAt;
+  let healthyAt;
+  let last;
+  await run(
+    true,
+    1800,
+    (time, world, memory, intents) => {
+      const report = keeperReport(memory);
+      const keeper = report.find(({ westJob }) => westJob === "controller-keeper");
+      if (keeper) {
+        keeperName ??= keeper.name;
+        const creep = findCreep(world, keeper.name);
+        if (creep) {
+          const actions = intents[creep._id] ?? {};
+          if (actions.harvest?.id === "east-mine") harvestAt ??= time;
+          if (actions.upgradeController?.id === "west-controller") upgradeAt ??= time;
+        }
+      }
+      const controller = world[west]["west-controller"];
+      const remaining = controller.downgradeTime - time;
+      if (remaining > 10_000) healthyAt ??= time;
+      last = { time, report, harvestAt, upgradeAt, healthyAt, level: controller.level, remaining };
+      return Boolean(keeperName && harvestAt !== undefined && upgradeAt !== undefined && healthyAt !== undefined);
+    },
+    prepareLocalKeeper,
+  );
+  assert(keeperName, JSON.stringify({ keeperName, last }));
+  assert(
+    last.report.every(({ westSupport }) => westSupport !== "controller-keeper"),
+    JSON.stringify({ last }),
+  );
+  assert(harvestAt !== undefined && upgradeAt !== undefined && healthyAt !== undefined, JSON.stringify({ last }));
+  assert(upgradeAt > harvestAt, JSON.stringify({ last }));
+  assert.equal(last.level, 1, JSON.stringify({ last }));
+  console.log(`Local keeper ${keeperName} harvested at ${harvestAt}, upgraded at ${upgradeAt}, healthy at ${healthyAt}; level=${last.level}`);
+}
+
+async function checkKeeperUpgraderHandoff() {
+  let last;
+  await run(
+    true,
+    400,
+    (time, world, memory) => {
+      const controller = world[west]["west-controller"];
+      const report = keeperReport(memory);
+      const upgrader = Object.values(memory.creeps).some((unit) => unit.room === west && unit.role === "Upgrader");
+      last = { time, report, upgrader, level: controller.level, remaining: controller.downgradeTime - time };
+      return Boolean(report.length);
+    },
+    prepareUpgraderKeeper,
+  );
+  assert.equal(last.report.length, 0, JSON.stringify({ last }));
+  assert(last.upgrader, JSON.stringify({ last }));
+  assert(last.level >= 1, JSON.stringify({ last }));
+  console.log(`Upgrader online: no keeper dispatched through ${last.time} ticks; level=${last.level}`);
+}
+
 function prepareEntrance(world) {
   for (const [id, object] of Object.entries(world[west])) {
     if (object.type === "road" || object.type === "container") delete world[west][id];
@@ -674,4 +815,9 @@ async function checkEntrance() {
   if (!scenario || scenario === "handoff") await checkHandoff();
   if (!scenario || scenario === "mine-boxes") await checkMineBoxes();
   if (scenario === "entrance") await checkEntrance();
+  if (scenario === "keeper") {
+    await checkKeeperMother();
+    await checkKeeperLocal();
+    await checkKeeperUpgraderHandoff();
+  }
 })();

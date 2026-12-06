@@ -6,11 +6,30 @@ import { moveCreepTo } from "../utils/path.js";
 import { runWestEntranceBuilder } from "./westEntranceBuilder.js";
 import { runWestEntranceCarrier } from "./westEntranceCarrier.js";
 import { returnWestSupportHome, travelWestSupport } from "./westTravel.js";
-import { runWestBootstrapWorker } from "./westWorkers.js";
+import { runControllerKeeper, runWestBootstrapWorker } from "./westWorkers.js";
 
 export function runWestSupport(creep: Creep, home: RoomState, plan: WestExpansion | undefined): boolean {
   const role = creep.memory.westSupport;
   if (!role) return false;
+  if (role === "controller-keeper") {
+    if (!plan) {
+      returnWestSupportHome(creep, home);
+      return true;
+    }
+    if (creep.room.name !== WEST_ROOM) {
+      travelWestSupport(creep, WEST_ROOM);
+      return true;
+    }
+    const localKeeper =
+      plan.state?.creeps.some(({ spawning, memory }) => !spawning && memory.westJob === "controller-keeper") ||
+      plan.state?.spawningMemories.some(({ westJob }) => westJob === "controller-keeper");
+    if (localKeeper) {
+      returnWestSupportHome(creep, home);
+      return true;
+    }
+    if (plan.state) runControllerKeeper(creep, plan.state);
+    return true;
+  }
   if (role === "entrance-builder") {
     runWestEntranceBuilder(creep, home, plan);
     return true;

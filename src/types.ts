@@ -1,8 +1,13 @@
 import type { LogisticsJob, MineJob } from "./room/logisticsLayout.js";
 
-export type WestDispatch = { job: "scout" | "claimer" } | { job: "worker"; mine: MineJob } | { job: "entrance-builder" } | { job: "entrance-carrier" };
+export type WestDispatch =
+  | { job: "scout" | "claimer" }
+  | { job: "worker"; mine: MineJob }
+  | { job: "entrance-builder" }
+  | { job: "entrance-carrier" }
+  | { job: "controller-keeper" };
 export type WestSupport = WestDispatch["job"] | "carrier" | "builder";
-export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "controller-carrier";
+export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "controller-carrier" | "controller-keeper";
 
 declare global {
   /** 单房间配置；缺省视为启用。 */
@@ -127,4 +132,5 @@ export enum CreepRole {
   CARRIER = "Carrier",
   SCOUT = "Scout",
   CLAIMER = "Claimer",
+  KEEPER = "Keeper",
 }

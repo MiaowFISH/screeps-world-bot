@@ -1,5 +1,6 @@
 import { pickBuildTargetId } from "../room/build.js";
 import { BUILDER_WORK_RANGE } from "../room/builderStations.js";
+import { needsControllerMaintenance, shouldKeepUpgrading } from "../room/controllerMaintenance.js";
 import { sameTile, type MineJob } from "../room/logisticsLayout.js";
 import { harvestAtSpot } from "../room/mining.js";
 import type { RoomState } from "../room/roomState.js";
@@ -8,6 +9,8 @@ import { isWestEntranceTile } from "../room/westEntrance.js";
 import {
   WEST_CONTROLLER_DOCK,
   WEST_HUB,
+  WEST_KEEPER_HARVEST,
+  WEST_KEEPER_UPGRADE,
   WEST_MINE_JOBS,
   WEST_MINE_ROADS,
   WEST_MINES,
@@ -226,11 +229,51 @@ function runWestUpgrader(creep: Creep, state: RoomState, economy: WestEconomy): 
   if (creep.store[RESOURCE_ENERGY] > 0 && creep.upgradeController(controller) === ERR_NOT_IN_RANGE) moveCreepTo(creep, controller, { range: 3 });
 }
 
+function hasWestUpgrader(state: RoomState): boolean {
+  return (
+    (state.west?.upgraders.length ?? 0) > 0 ||
+    state.creeps.some(({ spawning, memory }) => !spawning && memory.role === CreepRole.UPGRADER) ||
+    state.spawningMemories.some(({ role }) => role === CreepRole.UPGRADER)
+  );
+}
+
+/**
+ * 临时保级：低于半窗口才去东矿采能，采满后到控制器的专用 range 3 站位升级。
+ * 计时器补满就停手；一旦房里有 upgrader，keeper 不再抢升级，等自然死亡后由 upgrader 接棒。
+ */
+export function runControllerKeeper(creep: Creep, state: RoomState): void {
+  const controller = state.room.controller;
+  if (!controller?.my) return;
+  const source = state.sources.find(({ pos }) => sameTile(pos, WEST_MINES["mine-east"].source));
+  if (!source) return;
+
+  if (hasWestUpgrader(state)) {
+    moveToTile(creep, WEST_KEEPER_HARVEST);
+    return;
+  }
+
+  const downgradeCap = CONTROLLER_DOWNGRADE[controller.level] ?? 0;
+  const urgent = needsControllerMaintenance(controller.ticksToDowngrade, downgradeCap);
+  if (creep.store[RESOURCE_ENERGY] === 0) {
+    if (!moveToTile(creep, WEST_KEEPER_HARVEST)) return;
+    if (urgent && source.energy > 0) creep.harvest(source);
+    return;
+  }
+
+  if (!shouldKeepUpgrading(controller.ticksToDowngrade, downgradeCap)) {
+    moveToTile(creep, WEST_KEEPER_UPGRADE);
+    return;
+  }
+  if (!moveToTile(creep, WEST_KEEPER_UPGRADE)) return;
+  creep.upgradeController(controller);
+}
+
 export function runWestWorker(creep: Creep, state: RoomState): boolean {
   const economy = state.west;
   if (!economy) return false;
   const job = creep.memory.westJob;
-  if (job === "miner" || job === "mine-carrier") runMineWorker(creep, economy);
+  if (job === "controller-keeper") runControllerKeeper(creep, state);
+  else if (job === "miner" || job === "mine-carrier") runMineWorker(creep, economy);
   else if (job === "bootstrap-harvester") runBootstrapHarvester(creep, state, economy.hub);
   else if (job === "hub-carrier" && economy.hub) runHubCarrier(creep, state, economy.hub);
   else if (job === "controller-carrier") runControllerCarrier(creep, state, economy);

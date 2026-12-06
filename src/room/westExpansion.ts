@@ -1,6 +1,7 @@
 import { CreepRole, type WestDispatch } from "../types.js";
-import { getWorkerBody } from "../utils/body.js";
+import { getControllerKeeperBody, getWorkerBody } from "../utils/body.js";
 import { isRoomEnabled } from "./config.js";
+import { needsControllerMaintenance } from "./controllerMaintenance.js";
 import { expansionRoadActive } from "./expansionRoad.js";
 import { collectCountedMemories, type RoomState } from "./roomState.js";
 import {
@@ -27,6 +28,7 @@ export const WEST_SUPPORT_ROLES: Readonly<Record<WestDispatch["job"], CreepRole>
   worker: CreepRole.WORKER,
   "entrance-builder": CreepRole.BUILDER,
   "entrance-carrier": CreepRole.CARRIER,
+  "controller-keeper": CreepRole.KEEPER,
 };
 
 export function westSupportBody(role: WestDispatch["job"], capacity: number): BodyPartConstant[] {
@@ -34,6 +36,7 @@ export function westSupportBody(role: WestDispatch["job"], capacity: number): Bo
   if (role === "claimer") return [CLAIM, MOVE, MOVE, MOVE];
   if (role === "entrance-builder") return getWestEntranceBuilderBody(capacity);
   if (role === "entrance-carrier") return getWestEntranceCarrierBody(capacity);
+  if (role === "controller-keeper") return getControllerKeeperBody(capacity);
   return getWorkerBody(capacity);
 }
 
@@ -78,6 +81,25 @@ export function collectWestExpansion(states: readonly RoomState[]): WestExpansio
   const plan: WestExpansion = { state, open, handedOff, entranceActive: false };
   const memories = collectCountedMemories(home.creeps, home.spawningMemories);
   const mines = assignWestMines(memories);
+  const localSpawnActive = state?.spawns.some((spawn) => spawn.isActive()) ?? false;
+  const keeperActive =
+    memories.some(({ westSupport }) => westSupport === "controller-keeper") ||
+    (state?.creeps.some(({ spawning, memory }) => !spawning && memory.westJob === "controller-keeper") ?? false) ||
+    (state?.spawningMemories.some(({ westJob }) => westJob === "controller-keeper") ?? false);
+  const upgraderActive = (state?.west?.upgraders.length ?? 0) > 0 || (state?.spawningMemories.some(({ role }) => role === CreepRole.UPGRADER) ?? false);
+  const downgradeCap = controller ? (CONTROLLER_DOWNGRADE[controller.level] ?? 0) : 0;
+  if (
+    safe &&
+    state &&
+    controller?.my &&
+    !localSpawnActive &&
+    !keeperActive &&
+    !upgraderActive &&
+    needsControllerMaintenance(controller.ticksToDowngrade, downgradeCap)
+  ) {
+    plan.next = { job: "controller-keeper" };
+    return plan;
+  }
 
   if (open) {
     if (!controller) {

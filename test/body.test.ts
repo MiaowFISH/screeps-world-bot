@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { CreepRole } from "../src/types";
-import { getBodyCost, getCreepBody, getEmptySwampMoveParts, getWorkerBody, WORKER_CARRY, WORKER_MAX_WORK, WORKER_SWAMP_TICKS } from "../src/utils/body";
+import {
+  getBodyCost,
+  getControllerKeeperBody,
+  getCreepBody,
+  getEmptySwampMoveParts,
+  getWorkerBody,
+  WORKER_CARRY,
+  WORKER_MAX_WORK,
+  WORKER_SWAMP_TICKS,
+} from "../src/utils/body";
 
 const basicBody: BodyPartConstant[] = ["work", "carry", "move"];
 const fullBody: BodyPartConstant[] = ["work", "work", "work", "work", "carry", "carry", "carry", "carry", "move", "move", "move", "move"];
@@ -45,6 +54,26 @@ describe("getWorkerBody", () => {
 
   it("returns no body when even one WORK cannot fit", () => {
     expect(getWorkerBody(349)).toEqual([]);
+  });
+});
+
+describe("getControllerKeeperBody", () => {
+  it("uses 1W2C2M at the 300 energy tier", () => {
+    const body = getControllerKeeperBody(300);
+    expect(body).toEqual(["work", "carry", "carry", "move", "move"]);
+    expect(getBodyCost(body)).toBe(300);
+    expect(getControllerKeeperBody(1300)).toEqual(body);
+  });
+
+  it("falls back to 1W1C1M at the 200 energy tier", () => {
+    const body = getControllerKeeperBody(299);
+    expect(body).toEqual(["work", "carry", "move"]);
+    expect(getBodyCost(body)).toBe(200);
+    expect(getControllerKeeperBody(200)).toEqual(body);
+  });
+
+  it("returns no body below 200 energy", () => {
+    expect(getControllerKeeperBody(199)).toEqual([]);
   });
 });
 
