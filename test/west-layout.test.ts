@@ -6,6 +6,7 @@ import {
   WEST_HUB,
   WEST_KEEPER_HARVEST,
   WEST_KEEPER_UPGRADE,
+  WEST_MINE_ROADS,
   WEST_MINES,
   WEST_ROAD_KEYS,
   WEST_SPAWN,
@@ -32,7 +33,18 @@ describe("west room layout", () => {
       lastAtRcl.push(projects[projects.length - 1]);
     }
     expect(extensionCounts).toEqual([0, 5, 10, 20]);
-    expect(projects.slice(0, 3)).toEqual([WEST_MINES["mine-west"].box, WEST_MINES["mine-east"].box, WEST_HUB].map((box) => ({ ...box, type: "container" })));
+    expect(projects.slice(0, 3)).toEqual([
+      { ...WEST_MINES["mine-west"].box, type: "container" },
+      { ...WEST_MINES["mine-east"].box, type: "container" },
+      { ...WEST_MINE_ROADS["mine-west"][0], type: "road" },
+    ]);
+    const hubIndex = projects.findIndex(({ type, ...pos }) => type === STRUCTURE_CONTAINER && westTileKey(pos) === westTileKey(WEST_HUB));
+    const spawnIndex = projects.findIndex(({ type, ...pos }) => type === STRUCTURE_SPAWN && westTileKey(pos) === westTileKey(WEST_SPAWN));
+    const mineRoadIndices = Object.values(WEST_MINE_ROADS).map((roads) =>
+      projects.findIndex(({ type, ...pos }) => type === STRUCTURE_ROAD && westTileKey(pos) === westTileKey(roads[roads.length - 1])),
+    );
+    expect(Math.max(...mineRoadIndices)).toBeLessThan(hubIndex);
+    expect(hubIndex).toBeLessThan(spawnIndex);
     expect(lastAtRcl[0]).toEqual({ ...WEST_SPAWN, type: "spawn" });
     expect(projects.indexOf(lastAtRcl[2])).toBeLessThan(projects.findIndex(({ x, y }) => x === 48 && y === 7));
     const totals = new Map<string, number>();

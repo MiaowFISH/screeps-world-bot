@@ -1,5 +1,5 @@
 import { CreepRole, type WestJob } from "../types.js";
-import { getBodyCost, getCarrierBody, getControllerKeeperBody, getCreepBody } from "../utils/body.js";
+import { getBodyCost, getCarrierBody, getControllerKeeperBody, getCreepBody, getWestMinerBody, WEST_MINER_BODY_ENERGY } from "../utils/body.js";
 import { needsControllerMaintenance } from "./controllerMaintenance.js";
 import { SPAWN_ENERGY_RESERVE } from "./energy.js";
 import { sameTile, type MineJob } from "./logisticsLayout.js";
@@ -74,7 +74,7 @@ function nextAssignment(state: RoomState, economy: WestEconomy): WestAssignment 
   for (const mine of WEST_MINE_JOBS) {
     if (!economy.hub || !economy.mines[mine]?.box) continue;
     if (mine === "mine-east" && upgraders === 0 && !keeperOnDuty) return { role: CreepRole.UPGRADER };
-    if (!hasJob("miner", mine)) return { role: CreepRole.HARVESTER, job: "miner", mine };
+    if (state.room.energyCapacityAvailable >= WEST_MINER_BODY_ENERGY && !hasJob("miner", mine)) return { role: CreepRole.HARVESTER, job: "miner", mine };
     if (!hasJob("mine-carrier", mine)) return { role: CreepRole.CARRIER, job: "mine-carrier", mine };
   }
 
@@ -88,10 +88,7 @@ function nextAssignment(state: RoomState, economy: WestEconomy): WestAssignment 
 
 function assignmentBody({ role, job }: WestAssignment, capacity: number): BodyPartConstant[] {
   if (job === "controller-keeper") return getControllerKeeperBody(capacity);
-  if (job === "miner") {
-    const work = Math.min(5, Math.floor((capacity - 100) / 100));
-    return work > 0 ? [...Array.from({ length: work }, () => WORK), CARRY, MOVE] : [];
-  }
+  if (job === "miner") return getWestMinerBody(capacity);
   if (job === "mine-carrier") return getCarrierBody(8, 4, capacity);
   if (job === "controller-carrier") return getCarrierBody(9, 5, capacity);
   if (job === "hub-carrier") return getCarrierBody(4, 4, capacity);

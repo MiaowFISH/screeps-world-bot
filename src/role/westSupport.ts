@@ -1,12 +1,11 @@
 import type { RoomState } from "../room/roomState.js";
 import type { WestExpansion } from "../room/westExpansion.js";
 import { WEST_ROOM, WEST_STAGING } from "../room/westLayout.js";
-import { CreepRole } from "../types.js";
 import { moveCreepTo } from "../utils/path.js";
 import { runWestEntranceBuilder } from "./westEntranceBuilder.js";
 import { runWestEntranceCarrier } from "./westEntranceCarrier.js";
 import { returnWestSupportHome, travelWestSupport } from "./westTravel.js";
-import { runControllerKeeper, runWestBootstrapWorker } from "./westWorkers.js";
+import { runControllerKeeper, runWestBootstrapWorker, runWestWorker } from "./westWorkers.js";
 
 export function runWestSupport(creep: Creep, home: RoomState, plan: WestExpansion | undefined): boolean {
   const role = creep.memory.westSupport;
@@ -30,6 +29,23 @@ export function runWestSupport(creep: Creep, home: RoomState, plan: WestExpansio
     if (plan.state) runControllerKeeper(creep, plan.state);
     return true;
   }
+  if (role === "miner" || role === "mine-carrier") {
+    if (!plan?.state || !plan.miningReady) {
+      returnWestSupportHome(creep, home);
+      return true;
+    }
+    if (creep.room.name !== WEST_ROOM) {
+      travelWestSupport(creep, WEST_ROOM);
+      return true;
+    }
+    creep.memory.room = WEST_ROOM;
+    creep.memory.westJob = role;
+    delete creep.memory.westSupport;
+    delete creep.memory.sourceId;
+    delete creep.memory.miningSpot;
+    runWestWorker(creep, plan.state);
+    return true;
+  }
   if (role === "entrance-builder") {
     runWestEntranceBuilder(creep, home, plan);
     return true;
@@ -39,13 +55,12 @@ export function runWestSupport(creep: Creep, home: RoomState, plan: WestExpansio
     return true;
   }
 
-  if (role === "worker" && plan?.handedOff && creep.room.name === WEST_ROOM) {
-    creep.memory.room = WEST_ROOM;
-    creep.memory.role = CreepRole.BUILDER;
-    delete creep.memory.westSupport;
-    delete creep.memory.logisticsMine;
-    delete creep.memory.sourceId;
-    delete creep.memory.miningSpot;
+  if (role === "worker" && plan?.miningReady && plan.state) {
+    if (creep.room.name !== WEST_ROOM) {
+      travelWestSupport(creep, WEST_ROOM);
+    } else {
+      runWestBootstrapWorker(creep, plan.state);
+    }
     return true;
   }
   if (role === "carrier" || !plan?.open || ((role === "scout" || role === "claimer") && plan.state)) {

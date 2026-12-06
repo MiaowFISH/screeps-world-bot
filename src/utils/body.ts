@@ -37,6 +37,11 @@ export function getEmptySwampMoveParts(work: number, ticksPerTile = WORKER_SWAMP
   return Math.ceil((work * 10) / (2 * ticksPerTile));
 }
 
+/** 沼泽道路每 tick 为每个非 MOVE 部件产生 1 点疲劳。 */
+export function getRoadSwampMoveParts(nonMoveParts: number, ticksPerTile = 1): number {
+  return Math.ceil(nonMoveParts / (2 * ticksPerTile));
+}
+
 /** 通用 Worker：预算够时 5W2C，MOVE 按空载沼泽 2 tick/格计算；不够则减少 WORK。 */
 export function getWorkerBody(capacity: number): BodyPartConstant[] {
   for (let work = WORKER_MAX_WORK; work > 0; work -= 1) {
@@ -49,6 +54,21 @@ export function getWorkerBody(capacity: number): BodyPartConstant[] {
     if (getBodyCost(body) <= capacity) return body;
   }
   return [];
+}
+
+export const WEST_MINER_WORK = 5;
+export const WEST_MINER_CARRY = 1;
+export const WEST_MINER_MOVE = getRoadSwampMoveParts(WEST_MINER_WORK + WEST_MINER_CARRY);
+export const WEST_MINER_BODY: readonly BodyPartConstant[] = [
+  ...Array.from({ length: WEST_MINER_WORK }, () => WORK),
+  ...Array.from({ length: WEST_MINER_CARRY }, () => CARRY),
+  ...Array.from({ length: WEST_MINER_MOVE }, () => MOVE),
+];
+export const WEST_MINER_BODY_ENERGY = getBodyCost(WEST_MINER_BODY);
+
+/** 固定矿工必须满编；容量不足时不退回残缺身体，继续等待母房或更高 RCL 的 Spawn。 */
+export function getWestMinerBody(capacity: number): BodyPartConstant[] {
+  return capacity >= WEST_MINER_BODY_ENERGY ? [...WEST_MINER_BODY] : [];
 }
 
 export function getCarrierBody(carry: number, move: number, energy: number): BodyPartConstant[] {

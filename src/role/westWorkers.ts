@@ -5,19 +5,19 @@ import { sameTile, type MineJob } from "../room/logisticsLayout.js";
 import { harvestAtSpot } from "../room/mining.js";
 import type { RoomState } from "../room/roomState.js";
 import type { WestEconomy } from "../room/westEconomy.js";
-import { isWestEntranceTile } from "../room/westEntrance.js";
 import {
   WEST_CONTROLLER_DOCK,
   WEST_HUB,
   WEST_KEEPER_HARVEST,
   WEST_KEEPER_UPGRADE,
-  WEST_MINE_JOBS,
-  WEST_MINE_ROADS,
   WEST_MINES,
   WEST_ROAD_KEYS,
   WEST_ROOM,
   WEST_UPGRADE_STANDS,
+  westTileKey,
 } from "../room/westLayout.js";
+import { westMineRoadKeys, westWorkerProject } from "../room/westMining.js";
+import { WEST_SUPPORT_ROAD_KEYS } from "../room/westRoads.js";
 import { CreepRole } from "../types.js";
 import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
 import { findEnergyTarget, isWorking, pickupLooseEnergy } from "./energy.js";
@@ -51,23 +51,19 @@ function gather(creep: Creep, state: RoomState): void {
 }
 
 function pickWestBuildSite(state: RoomState, accept?: (site: ConstructionSite) => boolean): ConstructionSite | undefined {
-  const sites = state.constructionSites.filter((site) => site.my && (accept?.(site) ?? true));
+  const sites = state.constructionSites.filter(
+    (site) =>
+      site.my &&
+      !(state.room.memory.westEntrance && site.structureType === STRUCTURE_ROAD && WEST_SUPPORT_ROAD_KEYS.has(westTileKey(site.pos))) &&
+      (accept?.(site) ?? true),
+  );
   const siteId = pickBuildTargetId(sites, { sources: state.sources, spawns: state.spawns });
   return sites.find(({ id }) => id === siteId);
 }
 
 function pickWestBootstrapSite(state: RoomState, job: MineJob): ConstructionSite | undefined {
-  return pickWestBuildSite(
-    state,
-    ({ structureType, pos }) =>
-      (!state.room.memory.westEntrance || !isWestEntranceTile(pos)) &&
-      !WEST_MINE_JOBS.some(
-        (other) =>
-          other !== job &&
-          ((structureType === STRUCTURE_CONTAINER && sameTile(pos, WEST_MINES[other].box)) ||
-            (structureType === STRUCTURE_ROAD && WEST_MINE_ROADS[other].some((tile) => sameTile(pos, tile)))),
-      ),
-  );
+  const project = westWorkerProject(job, westMineRoadKeys(state), !!state.west?.mines[job]?.box);
+  return project && state.constructionSites.find(({ pos, structureType }) => sameTile(pos, project) && structureType === project.type);
 }
 
 export function runWestBootstrapWorker(creep: Creep, state: RoomState): void {
@@ -154,7 +150,7 @@ function productionTarget(creep: Creep, state: RoomState) {
   );
 }
 
-function runMineWorker(creep: Creep, economy: WestEconomy): void {
+function runMineWorker(creep: Creep, state: RoomState, economy: WestEconomy): void {
   const job = creep.memory.logisticsMine;
   if (!job) return;
   const mine = economy.mines[job];
@@ -171,7 +167,10 @@ function runMineWorker(creep: Creep, economy: WestEconomy): void {
         creep.harvest(mine.source);
     }
   } else if (energy > 0) {
-    if (economy.hub && economy.hub.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+    const target = productionTarget(creep, state);
+    if (target && supply(creep, target)) {
+      state.room.memory.westLocalSupply = true;
+    } else if (economy.hub && economy.hub.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
       if (moveToTile(creep, plan.unload)) supply(creep, economy.hub);
     } else parkCreepOffRoad(creep, WEST_ROAD_KEYS);
   } else if (box.store[RESOURCE_ENERGY] >= Math.min(100, creep.store.getCapacity(RESOURCE_ENERGY))) {
@@ -273,7 +272,7 @@ export function runWestWorker(creep: Creep, state: RoomState): boolean {
   if (!economy) return false;
   const job = creep.memory.westJob;
   if (job === "controller-keeper") runControllerKeeper(creep, state);
-  else if (job === "miner" || job === "mine-carrier") runMineWorker(creep, economy);
+  else if (job === "miner" || job === "mine-carrier") runMineWorker(creep, state, economy);
   else if (job === "bootstrap-harvester") runBootstrapHarvester(creep, state, economy.hub);
   else if (job === "hub-carrier" && economy.hub) runHubCarrier(creep, state, economy.hub);
   else if (job === "controller-carrier") runControllerCarrier(creep, state, economy);

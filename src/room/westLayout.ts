@@ -80,9 +80,14 @@ export const WEST_MINE_ROADS: Readonly<Record<MineJob, readonly Coord[]>> = {
   "mine-west": westMineRoads,
   "mine-east": eastMineRoads,
 };
+/** 矿点到中央的主通路；东矿尾部两格属于控制器支线。 */
+export const WEST_MINE_CORRIDORS: Readonly<Record<MineJob, readonly Coord[]>> = {
+  "mine-west": westMineRoads,
+  "mine-east": eastMineRoads.slice(0, -2),
+};
 const mineRoads = [...westMineRoads, ...eastMineRoads];
 
-const controllerRoads: readonly Coord[] = [
+export const WEST_CONTROLLER_ROADS: readonly Coord[] = [
   { x: 24, y: 27 },
   { x: 23, y: 28 },
   { x: 22, y: 29 },
@@ -138,6 +143,15 @@ export const WEST_ENTRANCE_ROADS: readonly Coord[] = [
   { x: 26, y: 19 },
 ];
 
+/** 东北入口与控制器运输面的优先接入段；母房 Builder 先完成这 5 格。 */
+export const WEST_CONTROLLER_ACCESS_ROADS: readonly Coord[] = [
+  { x: 33, y: 12 },
+  { x: 32, y: 13 },
+  { x: 31, y: 14 },
+  { x: 30, y: 15 },
+  { x: 29, y: 16 },
+];
+
 const extensions: readonly Coord[] = [
   { x: 26, y: 22 },
   { x: 26, y: 24 },
@@ -161,16 +175,17 @@ const extensions: readonly Coord[] = [
   { x: 21, y: 25 },
 ];
 
-export const WEST_ROAD_KEYS = new Set([...mineRoads, ...controllerRoads, ...productionRoads, ...WEST_ENTRANCE_ROADS].map(westTileKey));
+export const WEST_ROAD_KEYS = new Set([...mineRoads, ...WEST_CONTROLLER_ROADS, ...productionRoads, ...WEST_ENTRANCE_ROADS].map(westTileKey));
 export const WEST_ENTRANCE_ROAD_KEYS = new Set(WEST_ENTRANCE_ROADS.map(westTileKey));
 
 const phases = [
   [
-    ...projects("container", [WEST_MINES["mine-west"].box, WEST_MINES["mine-east"].box, WEST_HUB]),
+    ...projects("container", [WEST_MINES["mine-west"].box, WEST_MINES["mine-east"].box]),
     ...projects("road", mineRoads),
+    ...projects("container", [WEST_HUB]),
     ...projects("spawn", [WEST_SPAWN]),
   ],
-  [...projects("extension", extensions.slice(0, 5)), ...projects("container", [WEST_CONTROLLER_BOX]), ...projects("road", controllerRoads)],
+  [...projects("extension", extensions.slice(0, 5)), ...projects("container", [WEST_CONTROLLER_BOX]), ...projects("road", WEST_CONTROLLER_ROADS)],
   [...projects("tower", [{ x: 23, y: 27 }]), ...projects("extension", extensions.slice(5, 10)), ...projects("road", productionRoads)],
   [...projects("extension", extensions.slice(10)), ...projects("storage", [{ x: 22, y: 26 }]), ...projects("road", WEST_ENTRANCE_ROADS)],
 ];

@@ -348,21 +348,23 @@ async function checkTowerCarrierWork() {
   objects.small = creep("small", 32, 32, towerCarrierBody, 0);
   memory.small = { role: "Carrier", room, logisticsJob: "tower-carrier" };
   let delivered = false;
-  let recycled = false;
+  let retired = false;
   await run(objects, memory, 65, (tick, intents, snapshot) => {
     if (tick === 0) assert.equal(objects.small.store.energy, 100, "小 Carrier 应从独立站位取满 100");
     if (!delivered && intents.small?.transfer?.id === "tower") {
       assert.deepEqual([objects.small.x, objects.small.y], [25, 22], "小 Carrier 应在路外卸货");
       delivered = true;
     }
-    if (intents.spawn?.recycleCreep?.id === "small") {
-      assert.equal(snapshot.creeps.small.towerCarrierRetiring, true);
+    assert.equal(intents.spawn?.recycleCreep, undefined);
+    assert.equal(intents.small?.suicide, undefined);
+    if (snapshot.creeps.small.towerCarrierRetiring) {
       assert.ok(objects.feed.hits >= 178000, "实际维修应把缺口降到退出线");
-      recycled = true;
+      assert.ok(objects.small, "退役 Carrier 应保持存活，等待自然到期");
+      retired = true;
     }
   });
   assert.ok(delivered, "小 Carrier 应完成补塔");
-  assert.ok(recycled, "维修缺口收敛后应下达回收指令");
+  assert.ok(retired, "维修缺口收敛后应进入自然退役");
 }
 
 async function checkIdleBuilder(remoteMaintenance = false) {

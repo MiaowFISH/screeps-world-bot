@@ -6,11 +6,15 @@ import {
   getControllerKeeperBody,
   getCreepBody,
   getEmptySwampMoveParts,
+  getRoadSwampMoveParts,
+  getWestMinerBody,
   getWorkerBody,
   WORKER_CARRY,
   WORKER_MAX_WORK,
   WORKER_SWAMP_TICKS,
+  WEST_MINER_BODY_ENERGY,
 } from "../src/utils/body";
+import { tileTimeCost } from "../src/utils/path";
 
 const basicBody: BodyPartConstant[] = ["work", "carry", "move"];
 const fullBody: BodyPartConstant[] = ["work", "work", "work", "work", "carry", "carry", "carry", "carry", "move", "move", "move", "move"];
@@ -29,6 +33,23 @@ describe("getEmptySwampMoveParts", () => {
     expect(getEmptySwampMoveParts(3)).toBe(8);
     expect(getEmptySwampMoveParts(5)).toBe(13);
     expect(getEmptySwampMoveParts(5, 1)).toBe(25);
+  });
+});
+
+describe("getWestMinerBody", () => {
+  it("uses 5W1C3M at 700 energy for one road-on-swamp tile per tick", () => {
+    const body = getWestMinerBody(700);
+    expect(body).toEqual(["work", "work", "work", "work", "work", "carry", "move", "move", "move"]);
+    expect(WEST_MINER_BODY_ENERGY).toBe(700);
+    expect(getRoadSwampMoveParts(6)).toBe(3);
+    const pathfinderCost = tileTimeCost(3, "road", 6);
+    expect(pathfinderCost).toBe(6);
+    expect(pathfinderCost / (2 * 3)).toBe(1);
+  });
+
+  it("never returns a partial miner body", () => {
+    expect(getWestMinerBody(699)).toEqual([]);
+    expect(getWestMinerBody(1300)).toEqual(getWestMinerBody(700));
   });
 });
 

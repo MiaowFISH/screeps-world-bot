@@ -90,7 +90,7 @@ function findNearestActiveRoom(creep: Creep, states: readonly RoomState[]): stri
 /**
  * 孤儿 creep（Memory.room 没有对应 RoomState，例如房间被关闭或 controller 丢失）：
  * - 有活跃房：迁过去；已在目标房就改归属并清掉旧房间目标，下一 tick 由 role 接管；
- * - 没有活跃房：suicide，避免永久占用 CPU 与 Memory。
+ * - 没有活跃房：不执行任何意图，等待自然到期。
  */
 function handleOrphanCreeps(creeps: readonly Creep[], states: readonly RoomState[]): void {
   const activeRoomNames = new Set(states.map((state) => state.room.name));
@@ -98,11 +98,7 @@ function handleOrphanCreeps(creeps: readonly Creep[], states: readonly RoomState
   for (const creep of creeps) {
     if (activeRoomNames.has(creep.memory.room ?? creep.room.name)) continue;
 
-    if (states.length === 0) {
-      console.log(`[orphan] ${creep.name} (${creep.room.name}): no active room, recycling`);
-      creep.suicide();
-      continue;
-    }
+    if (states.length === 0) continue;
 
     const target = findNearestActiveRoom(creep, states);
     if (!target) continue;

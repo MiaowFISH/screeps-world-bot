@@ -1,10 +1,8 @@
 import { sameTile } from "./logisticsLayout.js";
 import type { RoomState } from "./roomState.js";
-import { nextWestEntranceProject, westEntranceBuiltKeys, westEntranceRoadSiteKeys } from "./westEntrance.js";
-import { nextWestProject, WEST_MINE_JOBS, WEST_MINE_ROADS, WEST_MINES, WEST_ROOM, westProjectKey, type WestProject } from "./westLayout.js";
-
-const mineProjects: readonly WestProject[] = WEST_MINE_JOBS.map((job) => ({ ...WEST_MINES[job].box, type: "container" }));
-const mineCorridors = WEST_MINE_JOBS.map((job) => WEST_MINE_ROADS[job].map((tile): WestProject => ({ ...tile, type: "road" })));
+import { nextWestProject, WEST_MINE_JOBS, WEST_MINES, WEST_ROOM, westProjectKey, type WestProject } from "./westLayout.js";
+import { westMineRoadKeys, westWorkerProject } from "./westMining.js";
+import { collectWestSupportWork, nextWestSupportProject } from "./westRoads.js";
 
 export function planWestConstruction(state: RoomState): void {
   const { room, constructionSites, structures, containers, roads, hostiles } = state;
@@ -31,22 +29,25 @@ export function planWestConstruction(state: RoomState): void {
     if (result !== OK && result !== ERR_FULL) console.log(`[build] ${WEST_ROOM} ${westProjectKey(project.type, project)} failed: ${result}`);
   };
 
-  if (room.memory.westEntrance) {
-    const next = nextWestEntranceProject(westEntranceBuiltKeys(state), westEntranceRoadSiteKeys(state));
-    if (next && !hasSite(next)) placeProject(next);
+  const localRoads = westMineRoadKeys(state);
+  for (const job of WEST_MINE_JOBS) {
+    const project = westWorkerProject(
+      job,
+      localRoads,
+      containers.some(({ pos }) => sameTile(pos, WEST_MINES[job].box)),
+    );
+    if (project && !hasSite(project)) placeProject(project);
+  }
+
+  const supportWork = collectWestSupportWork(state);
+  if (supportWork) {
+    const project = nextWestSupportProject(state, supportWork);
+    if (project && !hasSite(project)) placeProject(project);
     return;
   }
 
-  const next = nextWestProject(room.controller.level, built);
-  if (!next) return;
-  const isBuilt = (project: WestProject) => built.has(westProjectKey(project.type, project));
-  let project: WestProject | undefined = next;
-  if (next.type === STRUCTURE_CONTAINER && mineProjects.some((item) => sameTile(item, next))) {
-    project = mineProjects.find((item) => !isBuilt(item) && !hasSite(item));
-  } else if (next.type === STRUCTURE_ROAD && mineCorridors.some((path) => path.some((item) => sameTile(item, next)))) {
-    project = mineCorridors.map((path) => path.find((item) => !isBuilt(item))).find((item) => item && !hasSite(item));
-  }
-  if (!project || hasSite(project)) return;
+  if (room.memory.westEntrance) return;
 
-  placeProject(project);
+  const next = nextWestProject(room.controller.level, built);
+  if (next && !hasSite(next)) placeProject(next);
 }

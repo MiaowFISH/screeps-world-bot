@@ -14,7 +14,7 @@ import { builderDepotStock, runCarrierSupport, unloadMinerals, withdrawBuilderEn
 import { isWorking } from "./energy.js";
 import { runExpansionBuilder } from "./expansionBuilder.js";
 import { runExpansionCarrier } from "./expansionCarrier.js";
-import { recycleRecoveryWorker, retireCarrier, runRecoveryCarrier } from "./recovery.js";
+import { waitForNaturalExpiry, retireCarrier, runRecoveryCarrier } from "./recovery.js";
 import { runTowerCarrier } from "./towerCarrier.js";
 
 function runUpgrader(creep: Creep, logistics: LogisticsState, job: UpgradeJob, box: StructureContainer, controller: StructureController): void {
@@ -93,7 +93,7 @@ function runBuilder(creep: Creep, state: RoomState, logistics: LogisticsState, h
 function runStationaryBuilder(creep: Creep, state: RoomState, logistics: LogisticsState, active: boolean): void {
   const station = logistics.builderStations?.find(({ builder }) => builder === creep);
   if (!station) {
-    if (!active && creep.store.getUsedCapacity() === 0) recycleRecoveryWorker(creep, state);
+    if (!active && creep.store.getUsedCapacity() === 0) waitForNaturalExpiry(creep);
     else if (!active) runCarrierSupport(creep, state, logistics);
     else parkCreepOffRoad(creep, RCL4_ROAD_KEYS);
     return;

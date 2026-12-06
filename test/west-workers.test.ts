@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { runWestBootstrapWorker } from "../src/role/westWorkers";
 import type { RoomState } from "../src/room/roomState";
-import { WEST_ENTRANCE_ROADS, WEST_MINES } from "../src/room/westLayout";
+import { WEST_ENTRANCE_ROADS, WEST_HUB, WEST_MINE_CORRIDORS, WEST_MINES, WEST_SPAWN } from "../src/room/westLayout";
 
 function makeBox(energy = 0) {
   return {
@@ -73,22 +73,19 @@ describe("runWestBootstrapWorker", () => {
     expect(worker.transfer).toHaveBeenCalledWith(box, RESOURCE_ENERGY);
   });
 
-  it("keeps building local sites instead of unloading", () => {
+  it("never leaves the mine to build the hub, spawn, or another branch", () => {
     const box = makeBox();
     const worker = makeWorker(100, 0);
-    const localSite = {
-      id: "spawn",
-      my: true,
-      structureType: STRUCTURE_SPAWN,
-      pos: { x: 24, y: 23 },
-      progress: 0,
-      progressTotal: 15_000,
-    } as ConstructionSite;
+    const sites = [
+      { id: "hub", my: true, structureType: STRUCTURE_CONTAINER, pos: WEST_HUB },
+      { id: "spawn", my: true, structureType: STRUCTURE_SPAWN, pos: WEST_SPAWN },
+      { id: "east-road", my: true, structureType: STRUCTURE_ROAD, pos: WEST_MINE_CORRIDORS["mine-east"][0] },
+    ] as ConstructionSite[];
 
-    runWestBootstrapWorker(worker as unknown as Creep, makeState(box, [localSite]));
+    runWestBootstrapWorker(worker as unknown as Creep, makeState(box, sites));
 
-    expect(worker.build).toHaveBeenCalledWith(localSite);
-    expect(worker.transfer).not.toHaveBeenCalled();
+    expect(worker.build).not.toHaveBeenCalled();
+    expect(worker.transfer).toHaveBeenCalledWith(box, RESOURCE_ENERGY);
   });
 
   it("harvests after unloading instead of withdrawing its own box energy back", () => {
@@ -107,10 +104,10 @@ describe("runWestBootstrapWorker", () => {
     const worker = makeWorker(0, 100);
     worker.memory.building = false;
     const localSite = {
-      id: "road",
+      id: "west-road",
       my: true,
       structureType: STRUCTURE_ROAD,
-      pos: { x: 8, y: 19 },
+      pos: WEST_MINE_CORRIDORS["mine-west"][0],
       progress: 0,
       progressTotal: 300,
     } as ConstructionSite;
@@ -119,5 +116,23 @@ describe("runWestBootstrapWorker", () => {
 
     expect(worker.withdraw).toHaveBeenCalledWith(box, RESOURCE_ENERGY, 100);
     expect(worker.harvest).not.toHaveBeenCalled();
+  });
+
+  it("builds only its next mine-owned road tile", () => {
+    const box = makeBox();
+    const worker = makeWorker(100, 0);
+    const ownSite = {
+      id: "west-road",
+      my: true,
+      structureType: STRUCTURE_ROAD,
+      pos: WEST_MINE_CORRIDORS["mine-west"][0],
+      progress: 0,
+      progressTotal: 300,
+    } as ConstructionSite;
+
+    runWestBootstrapWorker(worker as unknown as Creep, makeState(box, [ownSite]));
+
+    expect(worker.build).toHaveBeenCalledWith(ownSite);
+    expect(worker.transfer).not.toHaveBeenCalled();
   });
 });

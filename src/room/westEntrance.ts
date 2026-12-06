@@ -48,28 +48,26 @@ export function nextWestEntranceDispatch(builders: number, carriers: number, pro
   if (carriers < westEntranceCarrierTarget(progress)) return "entrance-carrier";
 }
 
-export function westEntranceBuiltKeys(state: RoomState): Set<string> {
-  return new Set(
-    (state.roads ?? []).filter(({ pos }) => WEST_ENTRANCE_ROADS.some((tile) => tile.x === pos.x && tile.y === pos.y)).map(({ pos }) => westTileKey(pos)),
-  );
+export function westEntranceBuiltKeys(state: RoomState, roads: readonly Coord[] = WEST_ENTRANCE_ROADS): Set<string> {
+  return new Set((state.roads ?? []).filter(({ pos }) => roads.some((tile) => tile.x === pos.x && tile.y === pos.y)).map(({ pos }) => westTileKey(pos)));
 }
 
 /** 入口路上尚未建成的 road 工地，按蓝图近端到远端排序。 */
-export function westEntranceSites(state: RoomState): ConstructionSite[] {
-  const order = new Map(WEST_ENTRANCE_ROADS.map((tile, index) => [westTileKey(tile), index]));
+export function westEntranceSites(state: RoomState, roads: readonly Coord[] = WEST_ENTRANCE_ROADS): ConstructionSite[] {
+  const order = new Map(roads.map((tile, index) => [westTileKey(tile), index]));
   return state.constructionSites
     .filter((site) => site.my && site.structureType === STRUCTURE_ROAD && order.has(westTileKey(site.pos)))
     .sort((left, right) => (order.get(westTileKey(left.pos)) ?? 0) - (order.get(westTileKey(right.pos)) ?? 0));
 }
 
 /** 已建 road 与当前工地进度折算成 0..1；用于按施工深度触发增援。 */
-export function westEntranceProgress(state: RoomState): number {
-  const built = westEntranceBuiltKeys(state);
-  const sites = new Map(westEntranceSites(state).map((site) => [westTileKey(site.pos), site]));
+export function westEntranceProgress(state: RoomState, roads: readonly Coord[] = WEST_ENTRANCE_ROADS): number {
+  const built = westEntranceBuiltKeys(state, roads);
+  const sites = new Map(westEntranceSites(state, roads).map((site) => [westTileKey(site.pos), site]));
   const terrain = state.room.getTerrain();
   let total = 0;
   let done = 0;
-  for (const tile of WEST_ENTRANCE_ROADS) {
+  for (const tile of roads) {
     const key = westTileKey(tile);
     const cost = terrain.get(tile.x, tile.y) & TERRAIN_MASK_SWAMP ? 1500 : 300;
     total += cost;
@@ -83,8 +81,12 @@ export function westEntranceProgress(state: RoomState): number {
 }
 
 /** 下一格还没建、也还没有 road 工地的入口路格。 */
-export function nextWestEntranceProject(built: ReadonlySet<string>, roadSites: ReadonlySet<string>): WestProject | undefined {
-  const tile = WEST_ENTRANCE_ROADS.find((point) => !built.has(westTileKey(point)) && !roadSites.has(westTileKey(point)));
+export function nextWestEntranceProject(
+  built: ReadonlySet<string>,
+  roadSites: ReadonlySet<string>,
+  roads: readonly Coord[] = WEST_ENTRANCE_ROADS,
+): WestProject | undefined {
+  const tile = roads.find((point) => !built.has(westTileKey(point)) && !roadSites.has(westTileKey(point)));
   return tile && { ...tile, type: STRUCTURE_ROAD };
 }
 

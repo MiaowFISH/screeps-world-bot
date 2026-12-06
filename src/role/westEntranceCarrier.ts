@@ -1,7 +1,8 @@
+import type { Coord } from "../room/build.js";
 import { expansionRoadKeys } from "../room/expansionRoad.js";
 import { RCL4_ROAD_KEYS } from "../room/rcl4Layout.js";
 import type { RoomState } from "../room/roomState.js";
-import { westEntranceApproachIndex, westEntranceLaneIndex, westEntranceLaneStep } from "../room/westEntranceQueue.js";
+import { westEntranceApproachIndex, westEntranceLaneIndex, westEntranceLaneStep, westEntranceYieldIndex } from "../room/westEntranceQueue.js";
 import { westEntranceServiceTicks } from "../room/westEntranceSupply.js";
 import type { WestExpansion } from "../room/westExpansion.js";
 import { WEST_HOME, WEST_ROOM } from "../room/westLayout.js";
@@ -21,8 +22,8 @@ function waitOffRoad(creep: Creep, target: RoomObject | undefined): void {
   parkCreepOffRoad(creep, roads);
 }
 
-function moveAlongEntrance(creep: Creep, destination: number): void {
-  const tile = westEntranceLaneStep(creep.pos, destination);
+function moveAlongEntrance(creep: Creep, destination: number, lane: readonly Coord[] | undefined): void {
+  const tile = westEntranceLaneStep(creep.pos, destination, lane);
   if (!tile) return;
   const target = new RoomPosition(tile.x, tile.y, WEST_ROOM);
   if (!creep.pos.isNearTo(target)) {
@@ -43,7 +44,7 @@ function withdrawHomeStorage(creep: Creep, home: RoomState): void {
   if (amount > 0) creep.withdraw(storage, RESOURCE_ENERGY, amount);
 }
 
-/** 入口专用 Carrier：母房 Storage → 入口 Builder，满载往返，不参与母房常规物流。 */
+/** 母房 Storage → 当前通道 Builder；分段共用错峰和单车供能状态。 */
 export function runWestEntranceCarrier(creep: Creep, home: RoomState, plan: WestExpansion | undefined): void {
   if (!plan?.entranceActive || !plan.state) {
     returnWestSupportHome(creep, home);
@@ -69,7 +70,7 @@ export function runWestEntranceCarrier(creep: Creep, home: RoomState, plan: West
   }
 
   if (creep.store[RESOURCE_ENERGY] === 0) {
-    if (creep.room.name === WEST_ROOM && westEntranceLaneIndex(creep.pos) !== 0) moveAlongEntrance(creep, 0);
+    if (creep.room.name === WEST_ROOM && westEntranceLaneIndex(creep.pos, plan.roadWork?.lane) !== 0) moveAlongEntrance(creep, 0, plan.roadWork?.lane);
     else travelWestSupport(creep, WEST_HOME);
     return;
   }
@@ -80,19 +81,25 @@ export function runWestEntranceCarrier(creep: Creep, home: RoomState, plan: West
     return;
   }
   creep.memory.westEntranceDeparted = true;
-  if (westEntranceLaneIndex(creep.pos) < 0) {
-    moveAlongEntrance(creep, 1);
+  const lane = plan.roadWork?.lane;
+  if (westEntranceLaneIndex(creep.pos, lane) < 0) {
+    moveAlongEntrance(creep, 1, lane);
     return;
   }
   if (!builder || plan.entranceCarrier?.name !== creep.name) {
+    const yieldIndex = builder && plan.entranceCarrier && lane && westEntranceYieldIndex(creep.pos, plan.entranceCarrier.pos, builder.pos, lane);
+    if (yieldIndex !== undefined) {
+      moveAlongEntrance(creep, yieldIndex, lane);
+      return;
+    }
     const index = plan.entranceQueue?.findIndex(({ name }) => name === creep.name) ?? -1;
     const predecessor = index > 0 ? plan.entranceQueue?.[index - 1] : undefined;
-    const predecessorIndex = predecessor ? westEntranceLaneIndex(predecessor.pos) : -1;
-    if (predecessorIndex >= 0) moveAlongEntrance(creep, Math.max(1, predecessorIndex - 1));
+    const predecessorIndex = predecessor ? westEntranceLaneIndex(predecessor.pos, lane) : -1;
+    if (predecessorIndex >= 0) moveAlongEntrance(creep, Math.max(1, predecessorIndex - 1), lane);
     return;
   }
   if (!creep.pos.isNearTo(builder)) {
-    moveAlongEntrance(creep, westEntranceApproachIndex(builder.pos));
+    moveAlongEntrance(creep, westEntranceApproachIndex(builder.pos, lane, westEntranceLaneIndex(creep.pos, lane)), lane);
     return;
   }
   const free = builder.store.getFreeCapacity(RESOURCE_ENERGY);

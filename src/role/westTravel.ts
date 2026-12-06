@@ -1,6 +1,10 @@
+import { expansionRoadKeys } from "../room/expansionRoad.js";
+import { RCL4_ROAD_KEYS } from "../room/rcl4Layout.js";
 import type { RoomState } from "../room/roomState.js";
 import { WEST_GATE, WEST_HOME, WEST_HOME_GATE, WEST_ROOM } from "../room/westLayout.js";
-import { moveCreepTo } from "../utils/path.js";
+import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
+
+const HOME_ROADS = new Set([...RCL4_ROAD_KEYS, ...expansionRoadKeys(WEST_HOME)]);
 
 /** 在固定房门或出口格上应该迈出的方向；不在门口时返回 undefined。 */
 export function westGateStep(roomName: string, position: { x: number; y: number }, destination: string): "left" | "right" | undefined {
@@ -51,6 +55,5 @@ export function returnWestSupportHome(creep: Creep, home: RoomState): void {
     if (creep.transfer(storage, RESOURCE_ENERGY) === ERR_NOT_IN_RANGE) moveCreepTo(creep, storage, { range: 1 });
     return;
   }
-  const spawn = home.spawns[0];
-  if (spawn && spawn.recycleCreep(creep) === ERR_NOT_IN_RANGE) moveCreepTo(creep, spawn, { range: 1 });
+  parkCreepOffRoad(creep, HOME_ROADS);
 }

@@ -2,6 +2,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { createRequire } = require("node:module");
 const checkEntranceSupply = require("./west-entrance-supply.cjs");
+const checkWestRoads = require("./west-roads.cjs");
 
 const serverRequire = createRequire(`${process.cwd()}/package.json`);
 process.env.DRIVER_MODULE = serverRequire.resolve("@screeps/driver");
@@ -17,8 +18,9 @@ const roomIntents = load("room/intents");
 const spawnIntents = load("spawns/intents");
 const ticks = Object.fromEntries(["creep", "spawn", "source", "road", "container", "controller"].map((type) => [type, load(`${type}s/tick`)]));
 
-const [bundle, homeTerrainFile, westTerrainFile, blueprintFile, snapshotFile, scenario] = process.argv.slice(2);
+const [bundle, homeTerrainFile, westTerrainFile, blueprintFile, snapshotFile, scenario, roadWorkFile] = process.argv.slice(2);
 const read = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+const roadData = roadWorkFile && read(roadWorkFile);
 const code = fs.readFileSync(bundle, "utf8");
 const home = "E28S57";
 const west = "E27S57";
@@ -201,7 +203,7 @@ function processRoom(name, world, time, intents, users) {
   return Object.values(roomObjects).filter(({ interRoom }) => interRoom);
 }
 
-async function run(owned, maxTicks, inspect, prepare) {
+async function run(owned, maxTicks, inspect, prepare, beforeTick) {
   const { world, memory } = fixture(owned);
   prepare?.(world, memory);
   const user = { _id: userId, username: userId, cpu: 100, gcl: 6000000, rooms: owned ? [home, west] : [home] };
@@ -210,6 +212,11 @@ async function run(owned, maxTicks, inspect, prepare) {
   await vm.create({ userId, staticTerrainData: { buffer: terrainBuffer, roomOffsets }, staticTerrainDataSize: 5000, codeTimestamp: 1 });
   const { start } = vm.get(userId);
   for (let time = 100; time < 100 + maxTicks; time += 1) {
+    if (beforeTick) {
+      const memory = JSON.parse(userMemory.data);
+      beforeTick(memory, time);
+      userMemory.data = JSON.stringify(memory);
+    }
     const westVisible = Object.values(world[west]).some(({ user: owner }) => owner === userId);
     const roomObjects = { ...world[home], ...(westVisible ? world[west] : {}) };
     const userObjects = Object.fromEntries(Object.entries(roomObjects).filter(([, object]) => object.user === userId && object.type !== "constructionSite"));
@@ -240,6 +247,10 @@ async function run(owned, maxTicks, inspect, prepare) {
     const result = await tick.apply(undefined, [], { result: { copy: true } });
     tick.release();
     assert.equal(result.type, "done", result.error);
+    for (const actions of Object.values(result.intentsList)) {
+      assert.equal(actions.suicide, undefined, `tick ${time}: creep suicide intent`);
+      assert.equal(actions.recycleCreep, undefined, `tick ${time}: spawn recycle intent`);
+    }
     userMemory = result.memory;
     const crossing = Object.keys(world).flatMap((name) => processRoom(name, world, time, result.intentsList, users));
     for (const unit of crossing) {
@@ -332,79 +343,168 @@ async function checkOpening() {
 }
 
 async function checkMineRoads() {
-  const paths = new Map([
-    ["mine-west", ["8,19", "9,18"]],
-    ["mine-east", ["38,24", "37,24"]],
-  ]);
-  const roadKeys = new Set([...paths.values()].flat());
-  const worked = new Set();
-  let built = new Set();
-  let parallel = false;
-  await run(
-    true,
-    700,
-    (_time, world, memory, intents) => {
-      const objects = Object.values(world[west]);
-      const sites = objects.filter(({ type, structureType }) => type === "constructionSite" && structureType === "road");
-      built = new Set(objects.filter(({ type }) => type === "road").map(tileKey));
-      for (const [first, second] of paths.values()) {
-        const active = sites.map(tileKey).filter((key) => key === first || key === second);
-        assert(active.length <= 1, "A corridor should only have one active road site");
-        if (active.includes(second)) assert(built.has(first), "The next tile should open after the previous tile is built");
-      }
-      parallel ||= sites.filter((site) => roadKeys.has(tileKey(site))).length === 2;
-      for (const id of ["alpha", "beta"]) {
-        const target = world[west][intents[id]?.build?.id];
-        if (!target || !roadKeys.has(tileKey(target))) continue;
-        assert(paths.get(memory.creeps[id].logisticsMine).includes(tileKey(target)), "Worker should build its assigned corridor");
-        worked.add(tileKey(target));
-      }
-      return [...roadKeys].every((key) => built.has(key));
-    },
-    (world) => {
-      for (const [id, object] of Object.entries(world[west])) {
-        if (object.type === "road" && roadKeys.has(tileKey(object))) delete world[west][id];
-      }
-    },
-  );
-  assert(parallel && [...roadKeys].every((key) => built.has(key) && worked.has(key)), JSON.stringify({ parallel, worked: [...worked] }));
-  console.log(`Both mine corridors advanced one tile at a time: ${[...worked].join(" ")}`);
+  await checkWestRoads({ run, unit, findCreep, home, west, terrain, works: roadData?.supportWorks });
 }
 
 async function checkHandoff() {
-  let carrierReturned = false;
-  let spawnBuilt;
-  let localSupply;
-  let adopted;
-  let firstExtension;
+  assert(roadData?.mineCorridors, "Pass the exported west road data to the handoff scenario");
+  const corridors = roadData.mineCorridors;
+  const workers = [
+    { name: "alpha", mine: "mine-west", box: "7,20" },
+    { name: "beta", mine: "mine-east", box: "39,25" },
+  ];
+  const routeBuiltAt = {};
+  const legacyMissingAt = {};
+  const legacyMinedAfterRoute = new Set();
+  const minerAt = {};
+  const carrierAt = {};
+  const minerBodies = new Set();
+  const carrierBodies = new Set();
+  const createdRoutes = new Set();
+  const sitesById = new Map();
+  let routesReadyAt;
+  let hubSiteAt;
+  let hubBuiltAt;
+  let spawnSiteAt;
+  let spawnBuiltAt;
+  let supportClearedAt;
+  let supportStartedAt;
   let last;
-  await run(true, 5500, (time, world, memory, intents) => {
-    const transfer = intents.supply?.transfer;
-    assert(!transfer || (transfer.id !== "alpha" && transfer.id !== "beta"), "Legacy Carrier delivered to a Worker");
-    carrierReturned ||= Boolean(world[home].supply);
-    if (!world[west]["legacy-spawn"] && Object.values(world[west]).some((object) => object.type === "spawn" && object.user === userId)) spawnBuilt ??= time;
-    if (memory.rooms[west]?.westLocalSupply) localSupply ??= time;
-    if (
-      Object.entries(memory.creeps).some(
-        ([name, creep]) =>
-          (name === "alpha" || name === "beta" || name.startsWith("Worker_E28S57_")) && creep.room === west && creep.role === "Builder" && !creep.westSupport,
-      )
-    )
-      adopted ??= time;
-    if (Object.values(world[west]).some(({ structureType, x, y }) => structureType === "extension" && x === 26 && y === 22)) firstExtension ??= time;
-    last = Object.values(world[west])
-      .filter(({ type }) => ["controller", "spawn", "constructionSite", "creep", "container"].includes(type))
-      .map(({ type, x, y, name, progress, level, store }) => ({ type, x, y, name, progress, level, energy: store?.energy }));
-    return !!spawnBuilt && !!localSupply && !!adopted && !!firstExtension && carrierReturned;
-  });
-  assert(carrierReturned, "Legacy support Carrier should return to the home room");
-  assert(
-    spawnBuilt && localSupply > spawnBuilt && adopted >= localSupply && firstExtension > adopted,
-    JSON.stringify({ spawnBuilt, localSupply, adopted, firstExtension, last }),
+
+  await run(
+    true,
+    16000,
+    (time, world, memory, intents) => {
+      const objects = Object.values(world[west]);
+      for (const site of objects.filter(({ type }) => type === "constructionSite")) sitesById.set(site._id, site);
+      if (memory.rooms[west]?.westEntrance) supportStartedAt ??= time;
+      const namesById = new Map();
+      for (const room of [home, west]) {
+        for (const object of Object.values(world[room])) {
+          if (object.type === "creep") namesById.set(object._id, object.name);
+        }
+      }
+
+      const built = new Set(objects.filter(({ type }) => type === "road").map(tileKey));
+      for (const { mine } of workers) {
+        if (corridors[mine].every((tile) => built.has(tileKey(tile)))) routeBuiltAt[mine] ??= time;
+      }
+      if (workers.every(({ mine }) => routeBuiltAt[mine] !== undefined)) routesReadyAt ??= Math.max(...Object.values(routeBuiltAt));
+
+      for (const site of objects.filter(({ type }) => type === "constructionSite")) {
+        if (site.structureType === "container" && tileKey(site) === "25,19") hubSiteAt ??= time;
+        if (site.structureType === "spawn" && tileKey(site) === "24,23" && site.user === userId) spawnSiteAt ??= time;
+      }
+      if (objects.some((object) => object.type === "container" && tileKey(object) === "25,19")) hubBuiltAt ??= time;
+      if (objects.some((object) => object.type === "spawn" && object.user === userId && tileKey(object) === "24,23")) spawnBuiltAt ??= time;
+      if (spawnBuiltAt !== undefined && memory.rooms[west] && !memory.rooms[west].westEntrance) supportClearedAt ??= time;
+
+      for (const { name, mine, box } of workers) {
+        const creep = findCreep(world, name);
+        const unitMemory = memory.creeps[name];
+        if (!creep || !unitMemory) {
+          legacyMissingAt[mine] ??= time;
+          continue;
+        }
+        const actions = intents[creep._id] ?? {};
+        if (actions.build) {
+          const site = sitesById.get(actions.build.id);
+          assert(site, `tick ${time}: ${name} built unknown site ${actions.build.id}`);
+          const key = tileKey(site);
+          const routeIndex = corridors[mine].findIndex((tile) => tileKey(tile) === key);
+          const ownsBox = site.structureType === "container" && key === box;
+          assert(ownsBox || routeIndex >= 0, `tick ${time}: ${name} left ${mine} to build ${key}`);
+          if (routeIndex >= 0) {
+            createdRoutes.add(`${mine}:${key}`);
+            assert(
+              corridors[mine].slice(0, routeIndex).every((tile) => built.has(tileKey(tile))),
+              `tick ${time}: ${mine} built ${key} before its mine-side predecessor`,
+            );
+          }
+        }
+        if (routesReadyAt !== undefined && time >= routesReadyAt && (actions.harvest || actions.transfer)) legacyMinedAfterRoute.add(mine);
+      }
+
+      for (const [name, unit] of Object.entries(memory.creeps)) {
+        if ((unit.westSupport === "miner" || unit.westJob === "miner") && unit.logisticsMine) {
+          minerAt[unit.logisticsMine] ??= time;
+          const creep = findCreep(world, name);
+          if (creep) {
+            const parts = creep.body.map(({ type }) => type);
+            if (parts.filter((part) => part === "work").length === 5) {
+              assert.equal(parts.filter((part) => part === "carry").length, 1, `${name} carry parts`);
+              assert.equal(parts.filter((part) => part === "move").length, 3, `${name} move parts`);
+              assert.equal(unit.role, "Harvester", `${name} role`);
+              minerBodies.add(unit.logisticsMine);
+            }
+          }
+        }
+        if ((unit.westSupport === "mine-carrier" || unit.westJob === "mine-carrier") && unit.logisticsMine) {
+          carrierAt[unit.logisticsMine] ??= time;
+          const creep = findCreep(world, name);
+          if (creep && !creep.body.some(({ type }) => type === "work")) carrierBodies.add(unit.logisticsMine);
+        }
+      }
+
+      last = {
+        time,
+        routeBuiltAt,
+        legacyMissingAt,
+        minerAt,
+        carrierAt,
+        hubSiteAt,
+        hubBuiltAt,
+        spawnSiteAt,
+        spawnBuiltAt,
+        supportStartedAt,
+        supportClearedAt,
+        minerBodies: [...minerBodies],
+        carrierBodies: [...carrierBodies],
+      };
+      if (time % 500 === 0) console.log(`[handoff] ${JSON.stringify(last)}`);
+      return (
+        workers.every(({ mine }) => routeBuiltAt[mine] && legacyMissingAt[mine] && minerAt[mine] && minerBodies.has(mine)) &&
+        workers.every(({ mine }) => carrierAt[mine] !== undefined && carrierBodies.has(mine)) &&
+        hubBuiltAt !== undefined &&
+        spawnBuiltAt !== undefined &&
+        supportClearedAt !== undefined
+      );
+    },
+    (world, memory) => {
+      for (const [id, object] of Object.entries(world[west])) {
+        if (object.type === "road" || object.type === "container") delete world[west][id];
+      }
+      for (const { name, mine, box } of workers) {
+        const creep = findCreep(world, name);
+        const [x, y] = box.split(",").map(Number);
+        creep.x = x;
+        creep.y = y;
+        creep.store.energy = 0;
+        creep.ageTime = 12000;
+        memory.creeps[name] = {
+          room: home,
+          role: "Worker",
+          westSupport: "worker",
+          logisticsMine: mine,
+          building: false,
+        };
+      }
+    },
   );
-  console.log(
-    `Legacy Carrier returned home, rebuilt spawn=${spawnBuilt}, local delivery=${localSupply}, adoption=${adopted}, first swamp extension=${firstExtension}`,
-  );
+
+  for (const { mine } of workers) {
+    assert(routeBuiltAt[mine] !== undefined, JSON.stringify({ mine, last }));
+    assert(legacyMinedAfterRoute.has(mine), `${mine} Worker stopped mining after traffic connected: ${JSON.stringify(last)}`);
+    assert(legacyMissingAt[mine] !== undefined, `${mine} Worker did not expire naturally: ${JSON.stringify(last)}`);
+    assert(minerAt[mine] >= legacyMissingAt[mine], `${mine} Harvester dispatched before Worker expired: ${JSON.stringify(last)}`);
+    assert(carrierAt[mine] !== undefined, `${mine} has no independent Carrier: ${JSON.stringify(last)}`);
+  }
+  assert(hubSiteAt >= routesReadyAt, JSON.stringify(last));
+  assert(spawnSiteAt >= hubBuiltAt, JSON.stringify(last));
+  assert(supportClearedAt >= spawnBuiltAt, JSON.stringify(last));
+  assert.equal(minerBodies.size, workers.length, JSON.stringify(last));
+  assert.equal(carrierBodies.size, workers.length, JSON.stringify(last));
+  console.log(`Mine corridors and natural handoff verified: ${JSON.stringify(last)}`);
 }
 
 async function checkMineBoxes() {
@@ -605,6 +705,10 @@ function prepareEntrance(world) {
   for (const [id, object] of Object.entries(world[west])) {
     if (object.type === "road" || object.type === "container") delete world[west][id];
   }
+  for (const road of blueprint.road.filter((tile) => !entranceKeys.has(tileKey(tile)))) {
+    const id = `completed-local-road-${tileKey(road)}`;
+    world[west][id] = { ...road, _id: id, room: west, type: "road", hits: 5000, hitsMax: 5000 };
+  }
   for (const [index, [x, y]] of [
     [7, 20],
     [39, 25],
@@ -659,7 +763,7 @@ async function checkEntrance() {
   let startedAt;
   let completedAt;
   let clearedAt;
-  let recycledAt;
+  let expiredAt;
   let firstDeliveryAt;
   let firstBuilderMissingAt;
   let transferRequests = 0;
@@ -766,7 +870,7 @@ async function checkEntrance() {
       if (builtKeys.length === entranceKeys.size) completedAt ??= time;
       if (startedAt && completedAt && !westMemory.westEntrance) clearedAt ??= time;
       const stillActive = Object.values(memory.creeps).some((unit) => unit.westSupport === "entrance-builder" || unit.westSupport === "entrance-carrier");
-      if (completedAt && !stillActive) recycledAt ??= time;
+      if (completedAt && !stillActive) expiredAt ??= time;
 
       last = {
         time,
@@ -777,7 +881,7 @@ async function checkEntrance() {
         startedAt,
         completedAt,
         clearedAt,
-        recycledAt,
+        expiredAt,
         westEntrance: westMemory.westEntrance,
         supply: memory.rooms[home]?.westEntranceSupply,
       };
@@ -788,7 +892,7 @@ async function checkEntrance() {
           `[entrance] ${time} built=${last.built} ${builtKeys.slice(-3).join("|")} sites=${created.length} site0=${created[0]?.key ?? "-"} user=${created[0]?.user ?? "-"} carriers=${currentCarriers} transferRequests=${transferRequests} builderBuilds=${builderBuilds} localBuilds=${localBuilds} local=${[...localBuildNames].join(",")} builder=${builder?.name ?? "-"}@${builder ? tileKey(builder) : "-"} energy=${builder?.store?.energy ?? "-"} westVisible=${westVisible} flag=${westMemory.westEntrance ?? "-"}`,
         );
       }
-      return Boolean(recycledAt);
+      return Boolean(expiredAt);
     },
     prepareEntrance,
   );
@@ -812,10 +916,10 @@ async function checkEntrance() {
   assert.equal(localBuilds, 0, JSON.stringify({ localBuilds, last }));
   assert(withdrawNames.size > 0, JSON.stringify({ withdrawNames: [...withdrawNames], last }));
   assert(transferNames.size > 0, JSON.stringify({ transferNames: [...transferNames], last }));
-  assert(startedAt && completedAt && clearedAt && recycledAt, JSON.stringify(last));
+  assert(startedAt && completedAt && clearedAt && expiredAt, JSON.stringify(last));
   assert.equal(last.supply, undefined, JSON.stringify(last));
   console.log(
-    `Entrance builder + ${carrierNames.size} staged carriers completed ${created.length} roads (${entranceEnergy} energy): started=${startedAt}, firstTransfer=${firstDeliveryAt}, completed=${completedAt}, cleared=${clearedAt}, builderRetired=${firstBuilderMissingAt}, recycled=${recycledAt}, transferRequests=${transferRequests}, maxCarriers=${maxCarriers}`,
+    `Entrance builder + ${carrierNames.size} staged carriers completed ${created.length} roads (${entranceEnergy} energy): started=${startedAt}, firstTransfer=${firstDeliveryAt}, completed=${completedAt}, cleared=${clearedAt}, builderExpired=${firstBuilderMissingAt}, expired=${expiredAt}, transferRequests=${transferRequests}, maxCarriers=${maxCarriers}`,
   );
 }
 
@@ -826,6 +930,19 @@ async function checkEntrance() {
   if (!scenario || scenario === "mine-boxes") await checkMineBoxes();
   if (scenario === "entrance") await checkEntrance();
   if (scenario === "entrance-supply") await checkEntranceSupply({ run, prepareEntrance, unit, findCreep, home, west, terrain });
+  if (["roads", "roads-dispatch", "roads-cancel"].includes(scenario)) {
+    await checkWestRoads({
+      run,
+      unit,
+      findCreep,
+      home,
+      west,
+      terrain,
+      works: roadData?.supportWorks,
+      reuse: scenario !== "roads-dispatch",
+      cancel: scenario === "roads-cancel",
+    });
+  }
   if (scenario === "keeper") {
     await checkKeeperMother();
     await checkKeeperLocal();
