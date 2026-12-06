@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const { createRequire } = require("node:module");
+const checkEntranceSupply = require("./west-entrance-supply.cjs");
 
 const serverRequire = createRequire(`${process.cwd()}/package.json`);
 process.env.DRIVER_MODULE = serverRequire.resolve("@screeps/driver");
@@ -693,6 +694,13 @@ async function checkEntrance() {
           firstBuilderName ??= name;
           builderName ??= name;
         } else if (unit.westSupport === "entrance-carrier") {
+          const carrier = findCreep(world, name);
+          if (westMemory.westEntrance && carrier?.room === west) {
+            assert(
+              entranceKeys.has(tileKey(carrier)) || (carrier.x === 49 && carrier.y === 7),
+              `tick ${time}: ${name} left entrance lane at ${tileKey(carrier)}`,
+            );
+          }
           if (!roleStartedAt.has(name)) {
             roleStartedAt.set(name, time);
             console.log(`[entrance] ${time} carrier memory ${name}`);
@@ -771,6 +779,7 @@ async function checkEntrance() {
         clearedAt,
         recycledAt,
         westEntrance: westMemory.westEntrance,
+        supply: memory.rooms[home]?.westEntranceSupply,
       };
       if (time % 100 === 0) {
         const builder = builderName && findCreep(world, builderName);
@@ -804,6 +813,7 @@ async function checkEntrance() {
   assert(withdrawNames.size > 0, JSON.stringify({ withdrawNames: [...withdrawNames], last }));
   assert(transferNames.size > 0, JSON.stringify({ transferNames: [...transferNames], last }));
   assert(startedAt && completedAt && clearedAt && recycledAt, JSON.stringify(last));
+  assert.equal(last.supply, undefined, JSON.stringify(last));
   console.log(
     `Entrance builder + ${carrierNames.size} staged carriers completed ${created.length} roads (${entranceEnergy} energy): started=${startedAt}, firstTransfer=${firstDeliveryAt}, completed=${completedAt}, cleared=${clearedAt}, builderRetired=${firstBuilderMissingAt}, recycled=${recycledAt}, transferRequests=${transferRequests}, maxCarriers=${maxCarriers}`,
   );
@@ -815,6 +825,7 @@ async function checkEntrance() {
   if (!scenario || scenario === "handoff") await checkHandoff();
   if (!scenario || scenario === "mine-boxes") await checkMineBoxes();
   if (scenario === "entrance") await checkEntrance();
+  if (scenario === "entrance-supply") await checkEntranceSupply({ run, prepareEntrance, unit, findCreep, home, west, terrain });
   if (scenario === "keeper") {
     await checkKeeperMother();
     await checkKeeperLocal();

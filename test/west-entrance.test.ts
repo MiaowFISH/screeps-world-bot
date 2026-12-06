@@ -81,7 +81,7 @@ describe("west entrance builder landing", () => {
   });
 
   it("waits on the first site once it is inside the room", () => {
-    const creep = makeEntranceBuilder(48, 0);
+    const creep = makeEntranceBuilder(47, 0);
     runWestEntranceBuilder(creep, {} as RoomState, makeEntrancePlan());
 
     expect(creep.move).not.toHaveBeenCalled();

@@ -77,6 +77,7 @@ declare global {
     westExpansion?: true;
     /** 西房东北入口通道施工中；由母房增援班组负责。 */
     westEntrance?: true;
+    westEntranceSupply?: { activeCarrier?: string; nextDeparture?: number };
     /** 西房的本地物流已为产兵建筑送过能量。 */
     westLocalSupply?: true;
   }
@@ -114,6 +115,7 @@ declare global {
     expansionBuilder?: boolean;
     /** 从母房派往西房的增援职责。 */
     westSupport?: WestSupport;
+    westEntranceDeparted?: true;
     westJob?: WestJob;
     /** upgrader 装填标记：true 表示还没装满、不出发；装满后为 false。 */
     filling?: boolean;

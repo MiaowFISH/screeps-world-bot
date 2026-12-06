@@ -11,6 +11,8 @@ import {
   westEntranceComplete,
   westEntranceProgress,
 } from "./westEntrance.js";
+import { westEntranceLaneIndex } from "./westEntranceQueue.js";
+import { selectWestEntranceCarrier } from "./westEntranceSupply.js";
 import { WEST_HOME, WEST_MINE_JOBS, WEST_ROOM } from "./westLayout.js";
 
 export interface WestExpansion {
@@ -19,6 +21,8 @@ export interface WestExpansion {
   handedOff: boolean;
   entranceActive: boolean;
   entranceBuilder?: Creep;
+  entranceCarrier?: Creep;
+  entranceQueue?: readonly Creep[];
   next?: WestDispatch;
 }
 
@@ -62,6 +66,7 @@ export function collectWestExpansion(states: readonly RoomState[]): WestExpansio
   const home = states.find(({ room }) => room.name === WEST_HOME);
   if (!home) return;
   if (!home.room.memory.westExpansion) {
+    delete home.room.memory.westEntranceSupply;
     const westMemory = Memory.rooms[WEST_ROOM];
     if (westMemory?.westEntrance) delete westMemory.westEntrance;
     return;
@@ -119,6 +124,20 @@ export function collectWestExpansion(states: readonly RoomState[]): WestExpansio
   if (plan.entranceActive) {
     if (!state!.room.memory.westEntrance) state!.room.memory.westEntrance = true;
     plan.entranceBuilder = home.creeps.find((creep) => !creep.spawning && creep.memory.westSupport === "entrance-builder");
+    const supply = (home.room.memory.westEntranceSupply ??= {});
+    const available = home.creeps.filter((creep) => !creep.spawning && creep.memory.westSupport === "entrance-carrier" && creep.room.name === WEST_ROOM);
+    const builder = plan.entranceBuilder;
+    supply.activeCarrier = selectWestEntranceCarrier(
+      builder?.room.name === WEST_ROOM
+        ? available.map((creep) => ({ name: creep.name, energy: creep.store[RESOURCE_ENERGY], range: creep.pos.getRangeTo(builder) }))
+        : [],
+      supply.activeCarrier,
+    );
+    plan.entranceCarrier = available.find(({ name }) => name === supply.activeCarrier);
+    const waiting = available
+      .filter((creep) => creep.store[RESOURCE_ENERGY] > 0 && creep.name !== supply.activeCarrier)
+      .sort((left, right) => westEntranceLaneIndex(right.pos) - westEntranceLaneIndex(left.pos) || left.name.localeCompare(right.name));
+    plan.entranceQueue = plan.entranceCarrier ? [plan.entranceCarrier, ...waiting] : waiting;
     const builders = memories.filter(({ westSupport }) => westSupport === "entrance-builder").length;
     const carriers = memories.filter(({ westSupport }) => westSupport === "entrance-carrier").length;
     const next = nextWestEntranceDispatch(builders, carriers, westEntranceProgress(state!));
@@ -126,5 +145,6 @@ export function collectWestExpansion(states: readonly RoomState[]): WestExpansio
   } else if (state?.room.memory.westEntrance && westController?.my && westEntranceComplete(state)) {
     delete state.room.memory.westEntrance;
   }
+  if (!plan.entranceActive) delete home.room.memory.westEntranceSupply;
   return plan;
 }

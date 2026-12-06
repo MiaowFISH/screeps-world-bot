@@ -397,11 +397,13 @@ ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nv
 
 西房取得控制权后按 `src/room/westLayout.ts` 中的建筑和物流坐标施工。两个矿箱并行开工，中央箱完成后两名 Worker 各自沿矿运通道逐格铺路，随后合力建设 Spawn。Worker 满仓开始一轮施工，用空后回矿。入口施工期间本地工地全部让行；矿箱建成后若暂时没有可施工工地，Worker 会把剩余能量卸进各自矿箱并继续采矿，不会停在建造态空转。旧 Builder 转为 Worker，旧跨房 Carrier 返回母房。中央驳首次为西房 Spawn 或 Extension 送能后，母房停止派员，在西房的 Worker 改由西房调度。删除 `Memory.rooms.E28S57.westExpansion` 可撤回开拓队，西房的本地施工可通过其 `manualLayout` 暂停。
 
-东北入口通道是 `(48,7) → (38,7) → (26,19)` 的 23 格 road，共 28,500 能量。母房派 1 名 Builder `8W2C8M` 专用施工，Carrier 用 `13C13M`，按“已建 road + 当前工地进度”分批投放：0% 时 3 辆，5% 时补到 5 辆，10% 时补到 7 辆，20% 时补到 8 辆。8 辆比一次补满 11 辆省 3,900 能量（15,600 → 11,700），模拟完成时间慢约 7%；真实引擎回放约 1,300 tick 完成、约 1,360 tick 回收。施工期间 `planWestConstruction` 只铺入口蓝图，本地 Worker 跳过入口工地；完成后自动删除 `westEntrance` 标记并回收班组。删除 `Memory.rooms.E28S57.westExpansion` 时也会清掉该标记，恢复本地施工。
+东北入口通道是 `(48,7) → (38,7) → (26,19)` 的 23 格 road，共 28,500 能量。母房派 1 名 Builder `8W2C8M` 专用施工，Carrier 用 `13C13M`，按“已建 road + 当前工地进度”分批投放：0% 时 3 辆，5% 时补到 5 辆，10% 时补到 7 辆，20% 时补到 8 辆。8 辆比一次补满 11 辆省 3,900 能量（15,600 → 11,700），模拟完成时间慢约 7%；错峰和单车供能的真实引擎回放从 tick 100 启动，tick 1240 完成，tick 1301 全部回收，分别耗时 1,140 与 1,201 tick。施工期间 `planWestConstruction` 只铺入口蓝图，本地 Worker 跳过入口工地；完成后自动删除 `westEntrance` 标记并回收班组。删除 `Memory.rooms.E28S57.westExpansion` 时也会清掉该标记，恢复本地施工。
+
+Carrier 每轮在 Storage 补满再放行，按单车卸货所需时间错峰：650 载重、8 WORK 建造时为 `ceil(650 / 40) = 17 tick`。供能车持续服务到空仓，随后下一辆接班；同时到场时优先用邻近且已有消耗的车辆，避免多车分摊卸货后一起返程。其他车辆在施工点附近路外等待，避开 Builder 邻格和母房装货位；西房出口上的供能车可向邻格 Builder 交货并同时移出出口。母房 `westEntranceSupply` 记录供能车和下一次放行时间，任务结束或撤销扩建时自动清理。
 
 控制器临时保级使用 `Keeper` 角色，避免在正式 upgrader 上线前把资源投进完整升级链路。默认身体 `1W2C2M`（300 能量），低能量退化 `1W1C1M`（200 能量）；`upgradeController` 每次成功动作固定恢复约 100 tick，与 WORK 数无关，所以 1 WORK 已足够，保级平均只需 `0.01 energy/tick`。RCL1 满窗口 20,000 tick，计时降到 10,000 tick（半窗口）时触发；keeper 从东矿 `(39,26)` 采能，走到控制器 range 3 的专用站位 `(17,36)` 升级。无道路路径成本 74，`1W2C2M` 空载去矿 48 tick、满载回控制器 122 tick、采满 50 tick、升级 100 tick，一轮约 320 tick；100 能量可把半窗口补回接近满窗口。没有 upgrader 时由本地 Spawn 或母房增援派 keeper；upgrader 在线后停止升级并自然退役，不再派新 keeper。
 
-私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、本地地图缓存中 `E28S57` 与 `E27S57` 的地形 JSON、西房蓝图，以及 MMO `E28S57` 的 `room-objects` 快照 JSON。可再传 `opening`、`mine-roads`、`handoff`、`mine-boxes`、`entrance` 或 `keeper` 单独运行开荒、铺路、交接、矿箱卸货回采、入口通道或控制器保级。
+私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、本地地图缓存中 `E28S57` 与 `E27S57` 的地形 JSON、西房蓝图，以及 MMO `E28S57` 的 `room-objects` 快照 JSON。可再传 `opening`、`mine-roads`、`handoff`、`mine-boxes`、`entrance`、`entrance-supply` 或 `keeper` 单独运行开荒、铺路、交接、矿箱卸货回采、入口通道、入口物流或控制器保级。入口物流场景在独立的 `test/scenarios/west-entrance-supply.cjs`，上传时与主运行器放在同一目录；它用真实引擎验证三车同时到场时单车卸空、半载补满、重复往返的放行间隔与出口等待。
 
 ## 私有服链路体检
 

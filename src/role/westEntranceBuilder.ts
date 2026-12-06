@@ -1,7 +1,7 @@
 import type { RoomState } from "../room/roomState.js";
 import { nextWestEntranceProject, westEntranceBuiltKeys, westEntranceComplete, westEntranceRoadSiteKeys, westEntranceSites } from "../room/westEntrance.js";
 import type { WestExpansion } from "../room/westExpansion.js";
-import { WEST_ROOM } from "../room/westLayout.js";
+import { WEST_GATE, WEST_ROOM } from "../room/westLayout.js";
 import { moveCreepTo } from "../utils/path.js";
 import { returnWestSupportHome, settleWestLanding, travelWestSupport } from "./westTravel.js";
 
@@ -17,6 +17,10 @@ export function runWestEntranceBuilder(creep: Creep, home: RoomState, plan: West
     return;
   }
   if (settleWestLanding(creep)) return;
+  if (creep.pos.x === WEST_GATE.x && creep.pos.y === WEST_GATE.y) {
+    creep.move(LEFT);
+    return;
+  }
 
   const site = westEntranceSites(state)[0];
   if (site) {
