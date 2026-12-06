@@ -1,4 +1,5 @@
 import type { Coord } from "./build.js";
+import { expansionRoadKeys } from "./expansionRoad.js";
 import { E28S57_LOGISTICS, E28S57_NORTH_ROAD, MINE_JOBS } from "./logisticsLayout.js";
 
 /**
@@ -157,6 +158,7 @@ export function blueprintRoadKeys(roomName: string): ReadonlySet<string> {
   const cached = blueprintRoadKeyCache.get(roomName);
   if (cached) return cached;
   const keys = new Set([...blueprint.roads, ...(blueprint.rcl3Roads ?? [])].map(blueprintKey));
+  for (const key of expansionRoadKeys(roomName)) keys.add(key);
   blueprintRoadKeyCache.set(roomName, keys);
   return keys;
 }
@@ -227,8 +229,10 @@ export function nextBlueprintAction(
   terrain: BlueprintTerrain,
   siteCount: number,
   runtime?: BlueprintRuntime,
+  extraRoadKeys?: ReadonlySet<string>,
 ): BlueprintAction {
   const { extensionKeys, roadKeys, removedContainerKeys, orderedRoads } = blueprintPlan(blueprint);
+  const allowedRoadKeys = extraRoadKeys ? new Set([...roadKeys, ...extraRoadKeys]) : roadKeys;
 
   for (const site of sites) {
     const key = `${site.x},${site.y}`;
@@ -236,7 +240,7 @@ export function nextBlueprintAction(
       if (removedContainerKeys.has(key)) return { kind: "remove", siteId: site.id, x: site.x, y: site.y, structureType: site.structureType };
       continue;
     }
-    const allowed = site.structureType === "extension" ? extensionKeys : site.structureType === "road" ? roadKeys : undefined;
+    const allowed = site.structureType === "extension" ? extensionKeys : site.structureType === "road" ? allowedRoadKeys : undefined;
     if (allowed && !allowed.has(key)) return { kind: "remove", siteId: site.id, x: site.x, y: site.y, structureType: site.structureType };
   }
 

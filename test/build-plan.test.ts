@@ -541,3 +541,22 @@ describe("planConstruction 蓝图完成后的 tower/storage 维护", () => {
     expect(createdTypes(room)).toEqual([STRUCTURE_TOWER]);
   });
 });
+
+describe("planConstruction 跨房增援路", () => {
+  it("从 (26,30) 近端向远端逐格创建 road 工地", () => {
+    const start = structure(STRUCTURE_ROAD, 26, 30, "expansion-start");
+    const room = makeRoom("E28S57", [start]);
+    room.memory.expansionRoad = true;
+    const state = makeState(room, [start]);
+    state.roads = [start] as unknown as StructureRoad[];
+
+    planConstruction(state);
+    expect(room.createConstructionSite).toHaveBeenCalledWith(25, 29, STRUCTURE_ROAD);
+
+    const first = site(STRUCTURE_ROAD, 25, 29, "expansion-first");
+    const next = makeState(room, [start], [first]);
+    next.roads = [start] as unknown as StructureRoad[];
+    planConstruction(next);
+    expect(room.createConstructionSite).toHaveBeenLastCalledWith(24, 28, STRUCTURE_ROAD);
+  });
+});

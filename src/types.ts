@@ -1,5 +1,8 @@
 import type { LogisticsJob, MineJob } from "./room/logisticsLayout.js";
 
+export type WestSupport = "scout" | "claimer" | "carrier" | "builder";
+export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "controller-carrier";
+
 declare global {
   /** 单房间配置；缺省视为启用。 */
   interface RoomConfig {
@@ -62,6 +65,12 @@ declare global {
     manualLayout?: boolean;
     /** RAW 首次迁移完成后，日常修复道路不再暂停升级。 */
     rcl4LayoutComplete?: true;
+    /** true 时先修跨房增援路；全部建成后由 planner 自动删除。 */
+    expansionRoad?: true;
+    /** 母房开启西侧扩建，接管后停止从母房补员。 */
+    westExpansion?: true;
+    /** 西房的本地物流已为产兵建筑送过能量。 */
+    westLocalSupply?: true;
   }
 
   interface Memory {
@@ -93,6 +102,12 @@ declare global {
     miningSpot?: { x: number; y: number; sourceId: string };
     /** builder 空手等待 harvester 投递的连续 tick 数；取到能量或回退采矿时清零。 */
     energyWaitTicks?: number;
+    /** 专用于跨房增援路的高 WORK builder；路线完成后删除。 */
+    expansionBuilder?: boolean;
+    /** 从母房派往西房的增援职责。 */
+    westSupport?: WestSupport;
+    westDelivered?: true;
+    westJob?: WestJob;
     /** upgrader 装填标记：true 表示还没装满、不出发；装满后为 false。 */
     filling?: boolean;
     /** 固定施工格，在同一格仍能施工时沿用。 */
@@ -107,4 +122,6 @@ export enum CreepRole {
   UPGRADER = "Upgrader",
   HARVESTER = "Harvester",
   CARRIER = "Carrier",
+  SCOUT = "Scout",
+  CLAIMER = "Claimer",
 }

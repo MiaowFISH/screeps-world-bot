@@ -391,6 +391,14 @@ scp test/scenarios/movement.cjs .tmp/movement-scenario-player.cjs root@100.98.76
 ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use >/dev/null && node .movement-scenario/movement.cjs .movement-scenario/movement-scenario-player.cjs'
 ```
 
+## E27S57 西房扩建
+
+部署后，在 `shard3` 的控制台执行 `Memory.rooms.E28S57.westExpansion = true` 启动母房增援。母房增援路仍在施工时先完成该路段。Scout 提供西房视野，GCL 有空位且控制器可占领时再派 Claimer。首辆 Carrier 给首名 Builder 送过能量后才扩到两组。
+
+西房取得控制权后按 `src/room/westLayout.ts` 中的建筑和物流坐标施工，原始导出图 `data/maps/E27S57.json` 用于坐标对照和场景回放。第一阶段依次建设双矿箱、中央箱、矿运路和 Spawn。中央驳首次为西房 Spawn 或 Extension 送能后，母房停止增援。已经在西房的 Builder 改归西房，Carrier 返回母房。删除 `Memory.rooms.E28S57.westExpansion` 可撤回母房支援，西房的本地施工可通过其 `manualLayout` 暂停。
+
+私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、本地地图缓存中 `E28S57` 与 `E27S57` 的地形 JSON、西房蓝图，以及 MMO `E28S57` 的 `room-objects` 快照 JSON。可再传 `opening` 或 `handoff` 单独运行开荒或交接。
+
 ## 私有服链路体检
 
 按顺序真实执行，不要只看进程存活：

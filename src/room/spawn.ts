@@ -1,9 +1,10 @@
-import { CreepRole } from "../types.js";
+import { CreepRole, type WestSupport } from "../types.js";
 import { getBodyCost, getCreepBody } from "../utils/body.js";
 import { buildMovementMatrix, countBodyParts } from "../utils/path.js";
 import { SPAWN_ENERGY_RESERVE } from "./energy.js";
 import { runLogisticsSpawn } from "./logistics.js";
 import { collectBlockingStructureKeys, collectCountedMemories, findBlockingStructures, type RoomState } from "./roomState.js";
+import { runWestSpawn } from "./westEconomy.js";
 
 /**
  * 人口目标按 energyCapacityAvailable 分档：
@@ -33,7 +34,7 @@ export interface RoleTargets {
   upgrader: number;
 }
 
-export type RoleCounts = Record<Exclude<CreepRole, CreepRole.CARRIER>, number>;
+export type RoleCounts = Record<CreepRole.HARVESTER | CreepRole.BUILDER | CreepRole.UPGRADER, number>;
 
 /** 根据房间能量容量决定人口目标。 */
 export function getRoleTargets(energyCapacityAvailable: number): RoleTargets {
@@ -304,9 +305,13 @@ function clearSpawnWait(memory: RoomMemory): void {
  * 先按房间能量容量确定目标身体成本；能量不够时（仍有 harvester）有界等待，
  * 等不到再退化为当前能量能负担的身体。没有 harvester 时立即产兵，保证恢复边界。
  */
-export function runSpawn(state: RoomState): void {
+export function runSpawn(state: RoomState, westSupport?: WestSupport): void {
   showSpawning(state.spawns);
-  if (runLogisticsSpawn(state)) return;
+  if (state.west) {
+    runWestSpawn(state);
+    return;
+  }
+  if (runLogisticsSpawn(state, westSupport)) return;
 
   const memories = collectCountedMemories(state.creeps, state.spawningMemories);
   const counts = countRoles(memories);

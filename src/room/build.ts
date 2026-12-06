@@ -1,8 +1,11 @@
 import { collectBlockingConstructionSiteKeys, collectRoadKeys, findTerrainMasks, straightenPath } from "../utils/path.js";
-import { nextBlueprintAction, ROOM_BLUEPRINTS, type BlueprintSite, type RoomBlueprint } from "./blueprints.js";
+import { CONSTRUCTION_SITE_LIMIT, nextBlueprintAction, ROOM_BLUEPRINTS, type BlueprintSite, type RoomBlueprint } from "./blueprints.js";
+import { EXPANSION_ROADS, expansionRoadKeys } from "./expansionRoad.js";
 import { buildLayoutKeySet, diamondLattice, isAdjacentToKeySet, isWithinDistance, mergeCorridorPaths, nodePairs, type LayoutPath } from "./layout.js";
 import { nextRcl4Action } from "./rcl4Construction.js";
 import { findBlockingStructures, type RoomState } from "./roomState.js";
+import { planWestConstruction } from "./westConstruction.js";
+import { WEST_ROOM } from "./westLayout.js";
 
 /** 纯函数使用的坐标；与 RoomPosition 解耦，便于单测。 */
 export interface Coord {
@@ -746,12 +749,20 @@ function planBlueprintConstruction(state: RoomState, blueprint: RoomBlueprint): 
     }));
   const rcl = state.room.controller?.level ?? 0;
   const extensions = state.structures.filter(({ structureType }) => structureType === STRUCTURE_EXTENSION);
-  const action = nextBlueprintAction(blueprint, built, sites, terrain, mySiteCount, {
-    rcl,
-    roads: new Set(roads.map(({ pos }) => `${pos.x},${pos.y}`)),
-    containers: new Set(state.containers.map(({ pos }) => `${pos.x},${pos.y}`)),
-    extensionSlots: { limit: getStructureTargets(rcl).extension, built: new Map(extensions.map(({ id, pos }) => [positionKey(pos.x, pos.y), id])) },
-  });
+  const action = nextBlueprintAction(
+    blueprint,
+    built,
+    sites,
+    terrain,
+    mySiteCount,
+    {
+      rcl,
+      roads: new Set(roads.map(({ pos }) => `${pos.x},${pos.y}`)),
+      containers: new Set(state.containers.map(({ pos }) => `${pos.x},${pos.y}`)),
+      extensionSlots: { limit: getStructureTargets(rcl).extension, built: new Map(extensions.map(({ id, pos }) => [positionKey(pos.x, pos.y), id])) },
+    },
+    expansionRoadKeys(state.room.name),
+  );
 
   if (action.kind === "remove") {
     const site = state.constructionSites.find((candidate) => candidate.id === action.siteId);
@@ -922,12 +933,43 @@ function planStructureTargets(
 }
 
 /**
+ * 跨房增援路独立于固定蓝图：从近端向远端每 tick 补一个 road 工地。
+ * 路线未完成时返回 true，本 tick 不再执行迁移/蓝图，保证“先修路”。
+ */
+function planExpansionRoad(state: RoomState): boolean {
+  if (state.room.memory.expansionRoad !== true) return false;
+  const route = EXPANSION_ROADS[state.room.name];
+  if (!route) return false;
+  const built = new Set((state.roads ?? []).map((road) => positionKey(road.pos.x, road.pos.y)));
+  if (route.every((point) => built.has(positionKey(point.x, point.y)))) {
+    delete state.room.memory.expansionRoad;
+    return false;
+  }
+  if (state.constructionSites.filter(({ my }) => my).length >= CONSTRUCTION_SITE_LIMIT) return true;
+  const siteKeys = new Set(state.constructionSites.map((site) => positionKey(site.pos.x, site.pos.y)));
+  const terrain = state.room.getTerrain();
+  for (const point of route) {
+    const key = positionKey(point.x, point.y);
+    if (built.has(key) || siteKeys.has(key)) continue;
+    if (terrain.get(point.x, point.y) & TERRAIN_MASK_WALL) continue;
+    tryCreate(state.room, [point], STRUCTURE_ROAD);
+    return true;
+  }
+  return true;
+}
+
+/**
  * 每房每 tick 最多创建一个工地，优先级 extension → tower → storage。
  * 主干是 spawn 周边 45° 菱形网格 + spawn/source/controller 两两走廊，用于决定建筑邻接位置；
  * 程序化布局不自动创建 road；固定蓝图或玩家手动放置除外。不规划 wall/rampart。
  * 蓝图房间在蓝图无待办后只补建蓝图不负责的 tower/storage，extension/road/container 始终以蓝图为准。
  */
 export function planConstruction(state: RoomState): void {
+  if (state.room.name === WEST_ROOM) {
+    planWestConstruction(state);
+    return;
+  }
+  if (planExpansionRoad(state)) return;
   const targets = getStructureTargets(state.room.controller?.level ?? 0);
   const spawn = state.spawns[0];
   const controller = state.room.controller;

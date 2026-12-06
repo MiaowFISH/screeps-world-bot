@@ -1,5 +1,7 @@
 import { MIN_PICKUP_ENERGY } from "./energy.js";
 import { collectLogistics, type LogisticsState } from "./logistics.js";
+import { collectWestEconomy, type WestEconomy } from "./westEconomy.js";
+import { WEST_ROOM } from "./westLayout.js";
 
 /**
  * 每 tick 每房只采集一次的只读快照。
@@ -7,6 +9,7 @@ import { collectLogistics, type LogisticsState } from "./logistics.js";
  */
 export interface RoomState {
   logistics?: LogisticsState;
+  west?: WestEconomy;
   room: Room;
   creeps: Creep[];
   sources: Source[];
@@ -172,5 +175,6 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
     claimedStandKeys: new Set<string>(),
   };
   state.logistics = collectLogistics(state);
+  if (room.name === WEST_ROOM) state.west = collectWestEconomy(state);
   return state;
 }

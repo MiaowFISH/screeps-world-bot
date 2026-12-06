@@ -1,3 +1,4 @@
+import { expansionRoadKeys } from "./expansionRoad.js";
 import { E28S57_LOGISTICS, MINE_JOBS, sameTile } from "./logisticsLayout.js";
 import { RCL4_EXTENSIONS, RCL4_NORTH_BOX, RCL4_ROADS, RCL4_ROAD_KEYS, RCL4_ROOM, RCL4_STORAGE } from "./rcl4Layout.js";
 import type { RoomState } from "./roomState.js";
@@ -28,7 +29,7 @@ export function nextRcl4Action(state: RoomState): Rcl4Action | undefined {
     const cell = key(pos);
     if (structureType === STRUCTURE_STORAGE) return cell !== storageKey;
     if (structureType === STRUCTURE_EXTENSION) return !extensionKeys.has(cell);
-    if (structureType === STRUCTURE_ROAD) return !RCL4_ROAD_KEYS.has(cell);
+    if (structureType === STRUCTURE_ROAD) return !RCL4_ROAD_KEYS.has(cell) && !expansionRoadKeys(RCL4_ROOM).has(cell);
     return structureType === STRUCTURE_CONTAINER && (extensionKeys.has(cell) || cell === storageKey);
   });
   if (obsoleteSite) return { kind: "remove", site: obsoleteSite };

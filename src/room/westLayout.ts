@@ -1,0 +1,167 @@
+import type { Coord } from "./build.js";
+
+export const WEST_ROOM = "E27S57";
+export const WEST_HOME = "E28S57";
+export const WEST_HOME_GATE = { x: 1, y: 7 };
+export const WEST_GATE = { x: 48, y: 7 };
+export const WEST_STAGING = { x: 27, y: 20 };
+export const WEST_SPAWN = { x: 24, y: 23 };
+export const WEST_HUB = { x: 25, y: 19 };
+export const WEST_CONTROLLER_BOX = { x: 17, y: 34 };
+export const WEST_CONTROLLER_DOCK = { x: 18, y: 33 };
+export const WEST_UPGRADE_STANDS = [WEST_CONTROLLER_BOX, { x: 16, y: 34 }, { x: 17, y: 35 }];
+
+export const WEST_MINES = {
+  "mine-west": { source: { x: 8, y: 21 }, box: { x: 7, y: 20 }, load: { x: 8, y: 19 }, unload: { x: 24, y: 19 } },
+  "mine-east": { source: { x: 40, y: 26 }, box: { x: 39, y: 25 }, load: { x: 38, y: 24 }, unload: { x: 25, y: 20 } },
+};
+
+export interface WestProject extends Coord {
+  type: BuildableStructureConstant;
+}
+
+export function westTileKey({ x, y }: Coord): string {
+  return `${x},${y}`;
+}
+
+function projects(type: BuildableStructureConstant, coords: readonly Coord[]): WestProject[] {
+  return coords.map((point) => ({ ...point, type }));
+}
+
+const mineRoads: readonly Coord[] = [
+  WEST_MINES["mine-west"].load,
+  { x: 9, y: 18 },
+  { x: 10, y: 17 },
+  { x: 11, y: 16 },
+  { x: 12, y: 16 },
+  { x: 13, y: 16 },
+  { x: 14, y: 16 },
+  { x: 15, y: 16 },
+  { x: 16, y: 16 },
+  { x: 17, y: 16 },
+  { x: 18, y: 16 },
+  { x: 19, y: 16 },
+  { x: 20, y: 16 },
+  { x: 21, y: 16 },
+  { x: 22, y: 17 },
+  { x: 23, y: 18 },
+  WEST_MINES["mine-west"].unload,
+  WEST_MINES["mine-east"].load,
+  { x: 37, y: 24 },
+  { x: 36, y: 24 },
+  { x: 35, y: 24 },
+  { x: 34, y: 24 },
+  { x: 33, y: 24 },
+  { x: 32, y: 24 },
+  { x: 31, y: 24 },
+  { x: 30, y: 24 },
+  { x: 29, y: 24 },
+  { x: 27, y: 24 },
+  { x: 26, y: 25 },
+  { x: 28, y: 23 },
+  { x: 27, y: 22 },
+  { x: 26, y: 21 },
+  WEST_MINES["mine-east"].unload,
+];
+
+const controllerRoads: readonly Coord[] = [
+  { x: 24, y: 27 },
+  { x: 23, y: 28 },
+  { x: 22, y: 29 },
+  { x: 21, y: 30 },
+  { x: 20, y: 31 },
+  { x: 19, y: 32 },
+  WEST_CONTROLLER_DOCK,
+  WEST_CONTROLLER_BOX,
+  { x: 16, y: 35 },
+  { x: 15, y: 36 },
+];
+
+const productionRoads: readonly Coord[] = [
+  { x: 25, y: 22 },
+  { x: 25, y: 24 },
+  { x: 23, y: 24 },
+  { x: 22, y: 25 },
+  { x: 21, y: 24 },
+  { x: 23, y: 26 },
+  { x: 22, y: 21 },
+  { x: 23, y: 20 },
+  { x: 21, y: 22 },
+  { x: 23, y: 22 },
+  { x: 23, y: 23 },
+  { x: 25, y: 23 },
+  { x: 25, y: 26 },
+];
+
+const entranceRoads: readonly Coord[] = [
+  WEST_GATE,
+  { x: 47, y: 7 },
+  { x: 46, y: 7 },
+  { x: 45, y: 7 },
+  { x: 44, y: 7 },
+  { x: 43, y: 7 },
+  { x: 42, y: 7 },
+  { x: 41, y: 7 },
+  { x: 40, y: 7 },
+  { x: 39, y: 7 },
+  { x: 38, y: 7 },
+  { x: 26, y: 19 },
+  { x: 27, y: 18 },
+  { x: 28, y: 17 },
+  { x: 29, y: 16 },
+  { x: 30, y: 15 },
+  { x: 31, y: 14 },
+  { x: 32, y: 13 },
+  { x: 33, y: 12 },
+  { x: 34, y: 11 },
+  { x: 35, y: 10 },
+  { x: 36, y: 9 },
+  { x: 37, y: 8 },
+];
+
+const extensions: readonly Coord[] = [
+  { x: 26, y: 22 },
+  { x: 26, y: 24 },
+  { x: 27, y: 23 },
+  { x: 26, y: 23 },
+  { x: 25, y: 25 },
+  { x: 24, y: 26 },
+  { x: 22, y: 24 },
+  { x: 22, y: 23 },
+  { x: 21, y: 23 },
+  { x: 22, y: 22 },
+  { x: 24, y: 20 },
+  { x: 23, y: 21 },
+  { x: 25, y: 21 },
+  { x: 23, y: 25 },
+  { x: 24, y: 22 },
+  { x: 24, y: 24 },
+  { x: 24, y: 21 },
+  { x: 24, y: 25 },
+  { x: 21, y: 21 },
+  { x: 21, y: 25 },
+];
+
+export const WEST_ROAD_KEYS = new Set([...mineRoads, ...controllerRoads, ...productionRoads, ...entranceRoads].map(westTileKey));
+
+const phases = [
+  [
+    ...projects("container", [WEST_MINES["mine-west"].box, WEST_MINES["mine-east"].box, WEST_HUB]),
+    ...projects("road", mineRoads),
+    ...projects("spawn", [WEST_SPAWN]),
+  ],
+  [...projects("extension", extensions.slice(0, 5)), ...projects("container", [WEST_CONTROLLER_BOX]), ...projects("road", controllerRoads)],
+  [...projects("tower", [{ x: 23, y: 27 }]), ...projects("extension", extensions.slice(5, 10)), ...projects("road", productionRoads)],
+  [...projects("extension", extensions.slice(10)), ...projects("storage", [{ x: 22, y: 26 }]), ...projects("road", entranceRoads)],
+];
+
+export function westProjectKey(type: string, point: Coord): string {
+  return `${type}:${westTileKey(point)}`;
+}
+
+export function nextWestProject(rcl: number, built: ReadonlySet<string>): WestProject | undefined {
+  for (const phase of phases.slice(0, rcl)) {
+    const project = phase.find((item) => !built.has(westProjectKey(item.type, item)));
+    if (project) return project;
+  }
+}
