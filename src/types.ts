@@ -1,6 +1,7 @@
 import type { LogisticsJob, MineJob } from "./room/logisticsLayout.js";
 
-export type WestSupport = "scout" | "claimer" | "carrier" | "builder";
+export type WestDispatch = { job: "scout" | "claimer" } | { job: "worker"; mine: MineJob };
+export type WestSupport = WestDispatch["job"] | "carrier" | "builder";
 export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "controller-carrier";
 
 declare global {
@@ -106,7 +107,6 @@ declare global {
     expansionBuilder?: boolean;
     /** 从母房派往西房的增援职责。 */
     westSupport?: WestSupport;
-    westDelivered?: true;
     westJob?: WestJob;
     /** upgrader 装填标记：true 表示还没装满、不出发；装满后为 false。 */
     filling?: boolean;
@@ -119,6 +119,7 @@ declare global {
 
 export enum CreepRole {
   BUILDER = "Builder",
+  WORKER = "Worker",
   UPGRADER = "Upgrader",
   HARVESTER = "Harvester",
   CARRIER = "Carrier",

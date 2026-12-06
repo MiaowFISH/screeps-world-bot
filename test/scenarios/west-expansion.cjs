@@ -24,6 +24,7 @@ const west = "E27S57";
 const userId = "west-expansion-scenario";
 const foreignId = "former-owner";
 const blueprint = read(blueprintFile).buildings;
+const tileKey = ({ x, y }) => `${x},${y}`;
 const terrain = { [home]: read(homeTerrainFile).terrain, [west]: read(westTerrainFile).terrain };
 const terrainBuffer = new SharedArrayBuffer(5000);
 const roomOffsets = { [home]: 0, [west]: 2500 };
@@ -172,8 +173,9 @@ function processRoom(name, world, time, intents, users) {
   return Object.values(roomObjects).filter(({ interRoom }) => interRoom);
 }
 
-async function run(owned, maxTicks, inspect) {
+async function run(owned, maxTicks, inspect, prepare) {
   const { world, memory } = fixture(owned);
+  prepare?.(world);
   const user = { _id: userId, username: userId, cpu: 100, gcl: 6000000, rooms: owned ? [home, west] : [home] };
   const users = { [userId]: user, [foreignId]: { _id: foreignId, username: foreignId } };
   let userMemory = { userId, data: JSON.stringify(memory) };
@@ -227,67 +229,155 @@ async function run(owned, maxTicks, inspect) {
 
 async function checkOpening() {
   const dispatched = new Map();
+  const progress = new Map();
+  const harvestPositions = new Map();
+  const previousPositions = new Map();
+  const previousCargo = new Map();
+  const startedWork = new Set();
+  const stationary = new Set();
+  const swamps = new Set();
   let claim;
-  let firstBuild;
   let last;
-  await run(false, 1400, (time, world, memory) => {
+  await run(false, 1400, (time, world, memory, intents) => {
     for (const [name, creep] of Object.entries(memory.creeps)) {
-      if (creep.westSupport && !dispatched.has(name)) dispatched.set(name, { role: creep.westSupport, time });
+      if (creep.westSupport && !dispatched.has(name)) dispatched.set(name, { role: creep.westSupport, mine: creep.logisticsMine, time });
     }
     if (world[west]["west-controller"].user === userId) claim ??= time;
-    if (Object.values(world[west]).some((object) => object.type === "constructionSite" && object.x === 7 && object.y === 20 && object.progress > 0))
-      firstBuild ??= time;
+    for (const object of Object.values(world[west])) {
+      const { name, x, y, type } = object;
+      if (type === "constructionSite" && object.progress > 0) progress.set(tileKey(object), object.progress);
+      const worker = name && memory.creeps[name];
+      if (type !== "creep" || worker?.westSupport !== "worker") continue;
+
+      const parts = object.body.map(({ type }) => type);
+      assert.equal(parts.filter((part) => part === "work").length, 3);
+      assert.equal(parts.filter((part) => part === "carry").length, 2);
+      assert.equal(parts.filter((part) => part === "move").length, 15);
+      const position = tileKey(object);
+      const actions = intents[object._id] ?? {};
+      if (actions.harvest) {
+        assert.equal(actions.harvest.id, worker.logisticsMine === "mine-west" ? "west-mine" : "east-mine");
+        assert.equal(actions.build, undefined);
+        harvestPositions.set(name, position);
+      }
+      if (actions.build && !startedWork.has(name)) {
+        assert.equal(previousCargo.get(name), 100, "First build should use a full load");
+        startedWork.add(name);
+      }
+      if (actions.build && harvestPositions.get(name) === position) stationary.add(worker.logisticsMine);
+      const swamp = (Number(terrain[west][50 * y + x]) & 2) !== 0;
+      if (swamp && previousPositions.has(name) && previousPositions.get(name) !== position && !object.store.energy) {
+        assert.equal(object.fatigue, 0, `${name} still tired after an empty swamp step`);
+        swamps.add(worker.logisticsMine);
+      }
+      previousPositions.set(name, position);
+      previousCargo.set(name, object.store.energy ?? 0);
+    }
     last = {
       time,
       home: memory.stats?.rooms?.[home],
-      units: Object.entries(memory.creeps).map(([name, unit]) => [name, unit.westSupport, unit.westDelivered]),
+      units: Object.entries(memory.creeps).map(([name, unit]) => [name, unit.westSupport, unit.logisticsMine]),
     };
-    return !!claim && !!firstBuild && dispatched.size >= 6;
+    return !!claim && progress.has("7,20") && progress.has("39,25") && stationary.size === 2 && swamps.size === 2;
   });
-  const order = [...dispatched.values()].slice(0, 6);
+  const order = [...dispatched.values()];
   assert.deepEqual(
-    order.map(({ role }) => role),
-    ["scout", "claimer", "carrier", "builder", "carrier", "builder"],
-    JSON.stringify({ order, claim, firstBuild, last }),
+    order.map(({ role, mine }) => [role, mine]),
+    [
+      ["scout", undefined],
+      ["claimer", undefined],
+      ["worker", "mine-west"],
+      ["worker", "mine-east"],
+    ],
+    JSON.stringify({ order, claim, last }),
   );
-  assert(claim && firstBuild > claim, `claim=${claim}, firstBuild=${firstBuild}`);
-  console.log(`Scout, claim=${claim}, first mine box progress=${firstBuild}, crew=${JSON.stringify(order)}`);
+  assert(
+    claim && progress.has("7,20") && progress.has("39,25") && stationary.size === 2 && swamps.size === 2,
+    JSON.stringify({ order, last, progress: [...progress], stationary: [...stationary], swamps: [...swamps] }),
+  );
+  console.log(
+    `Claim=${claim}, both Workers started their builds full, same-tile harvest/build and empty swamp movement verified, mine box progress=${JSON.stringify([...progress])}`,
+  );
+}
+
+async function checkMineRoads() {
+  const paths = new Map([
+    ["mine-west", ["8,19", "9,18"]],
+    ["mine-east", ["38,24", "37,24"]],
+  ]);
+  const roadKeys = new Set([...paths.values()].flat());
+  const worked = new Set();
+  let built = new Set();
+  let parallel = false;
+  await run(
+    true,
+    700,
+    (_time, world, memory, intents) => {
+      const objects = Object.values(world[west]);
+      const sites = objects.filter(({ type, structureType }) => type === "constructionSite" && structureType === "road");
+      built = new Set(objects.filter(({ type }) => type === "road").map(tileKey));
+      for (const [first, second] of paths.values()) {
+        const active = sites.map(tileKey).filter((key) => key === first || key === second);
+        assert(active.length <= 1, "A corridor should only have one active road site");
+        if (active.includes(second)) assert(built.has(first), "The next tile should open after the previous tile is built");
+      }
+      parallel ||= sites.filter((site) => roadKeys.has(tileKey(site))).length === 2;
+      for (const id of ["alpha", "beta"]) {
+        const target = world[west][intents[id]?.build?.id];
+        if (!target || !roadKeys.has(tileKey(target))) continue;
+        assert(paths.get(memory.creeps[id].logisticsMine).includes(tileKey(target)), "Worker should build its assigned corridor");
+        worked.add(tileKey(target));
+      }
+      return [...roadKeys].every((key) => built.has(key));
+    },
+    (world) => {
+      for (const [id, object] of Object.entries(world[west])) {
+        if (object.type === "road" && roadKeys.has(tileKey(object))) delete world[west][id];
+      }
+    },
+  );
+  assert(parallel && [...roadKeys].every((key) => built.has(key) && worked.has(key)), JSON.stringify({ parallel, worked: [...worked] }));
+  console.log(`Both mine corridors advanced one tile at a time: ${[...worked].join(" ")}`);
 }
 
 async function checkHandoff() {
-  const delivered = new Map();
+  let carrierReturned = false;
   let spawnBuilt;
   let localSupply;
   let adopted;
   let firstExtension;
   let last;
-  await run(true, 3700, (time, world, memory, intents) => {
+  await run(true, 5500, (time, world, memory, intents) => {
     const transfer = intents.supply?.transfer;
-    if (transfer && ["alpha", "beta"].includes(transfer.id) && delivered.size < 2) {
-      const supply = world[west].supply;
-      delivered.set(transfer.id, `${supply.x},${supply.y}`);
-    }
+    assert(!transfer || (transfer.id !== "alpha" && transfer.id !== "beta"), "Legacy Carrier delivered to a Worker");
+    carrierReturned ||= Boolean(world[home].supply);
     if (!world[west]["legacy-spawn"] && Object.values(world[west]).some((object) => object.type === "spawn" && object.user === userId)) spawnBuilt ??= time;
     if (memory.rooms[west]?.westLocalSupply) localSupply ??= time;
-    if (Object.values(memory.creeps).some((creep) => creep.room === west && creep.role === "Builder" && !creep.westSupport)) adopted ??= time;
+    if (
+      Object.entries(memory.creeps).some(
+        ([name, creep]) =>
+          (name === "alpha" || name === "beta" || name.startsWith("Worker_E28S57_")) && creep.room === west && creep.role === "Builder" && !creep.westSupport,
+      )
+    )
+      adopted ??= time;
     if (Object.values(world[west]).some(({ structureType, x, y }) => structureType === "extension" && x === 26 && y === 22)) firstExtension ??= time;
     last = Object.values(world[west])
       .filter(({ type }) => ["controller", "spawn", "constructionSite", "creep", "container"].includes(type))
       .map(({ type, x, y, name, progress, level, store }) => ({ type, x, y, name, progress, level, energy: store?.energy }));
-    return !!spawnBuilt && !!localSupply && !!adopted && !!firstExtension && delivered.size === 2;
+    return !!spawnBuilt && !!localSupply && !!adopted && !!firstExtension && carrierReturned;
   });
-  assert.equal(delivered.size, 2);
-  assert.equal(new Set(delivered.values()).size, 1, "carrier should feed both from one tile");
+  assert(carrierReturned, "Legacy support Carrier should return to the home room");
   assert(
     spawnBuilt && localSupply > spawnBuilt && adopted >= localSupply && firstExtension > adopted,
     JSON.stringify({ spawnBuilt, localSupply, adopted, firstExtension, last }),
   );
   console.log(
-    `Shared supply at ${delivered.get("alpha")}, rebuilt spawn=${spawnBuilt}, local delivery=${localSupply}, adoption=${adopted}, first swamp extension=${firstExtension}`,
+    `Legacy Carrier returned home, rebuilt spawn=${spawnBuilt}, local delivery=${localSupply}, adoption=${adopted}, first swamp extension=${firstExtension}`,
   );
 }
 
 (async () => {
   if (!scenario || scenario === "opening") await checkOpening();
+  if (!scenario || scenario === "mine-roads") await checkMineRoads();
   if (!scenario || scenario === "handoff") await checkHandoff();
 })();

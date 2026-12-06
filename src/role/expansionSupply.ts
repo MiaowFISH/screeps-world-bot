@@ -56,7 +56,6 @@ export function runExpansionSupply(creep: Creep, builders: readonly Creep[], roa
   if (!creep.pos.isNearTo(target)) moveCreepTo(creep, target, { range: 1 });
   else if (creep.transfer(target, RESOURCE_ENERGY, amount) === OK) {
     incoming.set(target.id, (incoming.get(target.id) ?? 0) + amount);
-    if (creep.memory.westSupport === "carrier") creep.memory.westDelivered = true;
   }
   return true;
 }

@@ -3,9 +3,7 @@ import { getBodyCost, getCarrierBody, getCreepBody } from "../utils/body.js";
 import { SPAWN_ENERGY_RESERVE } from "./energy.js";
 import { sameTile, type MineJob } from "./logisticsLayout.js";
 import type { RoomState } from "./roomState.js";
-import { WEST_CONTROLLER_BOX, WEST_HUB, WEST_MINES, WEST_ROOM, WEST_UPGRADE_STANDS } from "./westLayout.js";
-
-const MINES: readonly MineJob[] = ["mine-west", "mine-east"];
+import { WEST_CONTROLLER_BOX, WEST_HUB, WEST_MINE_JOBS, WEST_MINES, WEST_ROOM, WEST_UPGRADE_STANDS } from "./westLayout.js";
 
 interface WestMine {
   source: Source;
@@ -23,7 +21,7 @@ export interface WestEconomy {
 export function collectWestEconomy(state: RoomState): WestEconomy {
   const boxAt = (tile: { x: number; y: number }) => state.containers.find(({ pos }) => sameTile(pos, tile));
   const mines: WestEconomy["mines"] = {};
-  for (const job of MINES) {
+  for (const job of WEST_MINE_JOBS) {
     const plan = WEST_MINES[job];
     const source = state.sources.find(({ pos }) => sameTile(pos, plan.source));
     if (source) mines[job] = { source, box: boxAt(plan.box) };
@@ -53,13 +51,14 @@ function nextAssignment(state: RoomState, economy: WestEconomy): WestAssignment 
   const localSupply =
     liveInJob("hub-carrier") &&
     !!economy.hub &&
-    (economy.hub.store[RESOURCE_ENERGY] > 0 || MINES.some((mine) => economy.mines[mine]?.box && liveInJob("miner", mine) && liveInJob("mine-carrier", mine)));
+    (economy.hub.store[RESOURCE_ENERGY] > 0 ||
+      WEST_MINE_JOBS.some((mine) => economy.mines[mine]?.box && liveInJob("miner", mine) && liveInJob("mine-carrier", mine)));
   if (!localSupply && !hasJob("bootstrap-harvester")) return { role: CreepRole.HARVESTER, job: "bootstrap-harvester", emergency: true };
   if (economy.hub && !hasJob("hub-carrier")) return { role: CreepRole.CARRIER, job: "hub-carrier" };
 
   const rcl = state.room.controller?.level ?? 1;
   const upgraders = economy.upgraders.length + state.spawningMemories.filter(({ role }) => role === CreepRole.UPGRADER).length;
-  for (const mine of MINES) {
+  for (const mine of WEST_MINE_JOBS) {
     if (!economy.hub || !economy.mines[mine]?.box) continue;
     if (mine === "mine-east" && upgraders === 0) return { role: CreepRole.UPGRADER };
     if (!hasJob("miner", mine)) return { role: CreepRole.HARVESTER, job: "miner", mine };

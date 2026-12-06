@@ -1,4 +1,4 @@
-import { CreepRole, type WestSupport } from "../types.js";
+import { CreepRole, type WestDispatch } from "../types.js";
 import { getBodyCost, getCarrierBody, getCreepBody } from "../utils/body.js";
 import type { Coord } from "./build.js";
 import { BUILDER_WORK_RANGE, planBuilderStations, type BuilderStation } from "./builderStations.js";
@@ -223,7 +223,7 @@ interface Assignment {
   source?: Source;
   emergency?: boolean;
   expansionBuilder?: boolean;
-  westSupport?: WestSupport;
+  westSupport?: WestDispatch;
 }
 
 function needsWorker(logistics: LogisticsState, job: LogisticsJob, lead: number): boolean {
@@ -232,7 +232,7 @@ function needsWorker(logistics: LogisticsState, job: LogisticsJob, lead: number)
   return workers.length === 0 || (workers.length === 1 && (workers[0].ticksToLive ?? Infinity) <= lead);
 }
 
-function nextAssignment(state: RoomState, logistics: LogisticsState, westSupport?: WestSupport): Assignment | undefined {
+function nextAssignment(state: RoomState, logistics: LogisticsState, westSupport?: WestDispatch): Assignment | undefined {
   const shortActive = logistics.workers.has("mine-carrier");
   const legacy = [...state.creeps.filter(({ spawning }) => !spawning).map(({ memory }) => memory), ...state.spawningMemories];
   const mobile = legacy.filter(({ role, logisticsJob }) => role === CreepRole.HARVESTER && !logisticsJob);
@@ -310,8 +310,8 @@ function nextAssignment(state: RoomState, logistics: LogisticsState, westSupport
     if (next === "carrier") return { role: CreepRole.CARRIER, job: "expansion-carrier" };
     if (next === "builder") return { role: CreepRole.BUILDER, expansionBuilder: true };
   }
-  if (westSupport && (westSupport === "scout" || westSupport === "claimer" || (state.room.storage?.store[RESOURCE_ENERGY] ?? 0) > 0)) {
-    return { role: WEST_SUPPORT_ROLES[westSupport], westSupport };
+  if (westSupport) {
+    return { role: WEST_SUPPORT_ROLES[westSupport.job], westSupport };
   }
   const needsBuild = logistics.builderSites.length > 0 || logistics.builderRepair !== undefined;
   if (needsBuild && logistics.builders.length === 0 && !pendingBuilder) return { role: CreepRole.BUILDER };
@@ -329,7 +329,7 @@ function nextAssignment(state: RoomState, logistics: LogisticsState, westSupport
   }
 }
 
-export function runLogisticsSpawn(state: RoomState, westSupport?: WestSupport): boolean {
+export function runLogisticsSpawn(state: RoomState, westSupport?: WestDispatch): boolean {
   const logistics = state.logistics;
   const capacity = state.room.energyCapacityAvailable;
   if (!logistics || capacity < 550 || (!logistics.hub && logistics.workers.size === 0)) return false;
@@ -342,7 +342,7 @@ export function runLogisticsSpawn(state: RoomState, westSupport?: WestSupport): 
   const maxTier = capacity >= 600 && (state.room.controller?.level ?? 0) >= 3;
   const budget = emergency ? available : capacity;
   const body = assignment.westSupport
-    ? westSupportBody(assignment.westSupport)
+    ? westSupportBody(assignment.westSupport.job, budget)
     : assignment.expansionBuilder
       ? getExpansionBuilderBody(budget)
       : job === "expansion-carrier"
@@ -362,7 +362,10 @@ export function runLogisticsSpawn(state: RoomState, westSupport?: WestSupport): 
   const memory: CreepMemory = { role, room: state.room.name };
   if (job) memory.logisticsJob = job;
   if (assignment.expansionBuilder) memory.expansionBuilder = true;
-  if (assignment.westSupport) memory.westSupport = assignment.westSupport;
+  if (assignment.westSupport) {
+    memory.westSupport = assignment.westSupport.job;
+    if (assignment.westSupport.job === "worker") memory.logisticsMine = assignment.westSupport.mine;
+  }
   if (source) {
     memory.sourceId = source.id;
     memory.workParts = body.filter((part) => part === WORK).length;

@@ -1,4 +1,5 @@
 import type { Coord } from "./build.js";
+import type { MineJob } from "./logisticsLayout.js";
 
 export const WEST_ROOM = "E27S57";
 export const WEST_HOME = "E28S57";
@@ -10,6 +11,7 @@ export const WEST_HUB = { x: 25, y: 19 };
 export const WEST_CONTROLLER_BOX = { x: 17, y: 34 };
 export const WEST_CONTROLLER_DOCK = { x: 18, y: 33 };
 export const WEST_UPGRADE_STANDS = [WEST_CONTROLLER_BOX, { x: 16, y: 34 }, { x: 17, y: 35 }];
+export const WEST_MINE_JOBS: readonly MineJob[] = ["mine-west", "mine-east"];
 
 export const WEST_MINES = {
   "mine-west": { source: { x: 8, y: 21 }, box: { x: 7, y: 20 }, load: { x: 8, y: 19 }, unload: { x: 24, y: 19 } },
@@ -28,7 +30,7 @@ function projects(type: BuildableStructureConstant, coords: readonly Coord[]): W
   return coords.map((point) => ({ ...point, type }));
 }
 
-const mineRoads: readonly Coord[] = [
+const westMineRoads: readonly Coord[] = [
   WEST_MINES["mine-west"].load,
   { x: 9, y: 18 },
   { x: 10, y: 17 },
@@ -46,6 +48,9 @@ const mineRoads: readonly Coord[] = [
   { x: 22, y: 17 },
   { x: 23, y: 18 },
   WEST_MINES["mine-west"].unload,
+];
+
+const eastMineRoads: readonly Coord[] = [
   WEST_MINES["mine-east"].load,
   { x: 37, y: 24 },
   { x: 36, y: 24 },
@@ -56,13 +61,19 @@ const mineRoads: readonly Coord[] = [
   { x: 31, y: 24 },
   { x: 30, y: 24 },
   { x: 29, y: 24 },
-  { x: 27, y: 24 },
-  { x: 26, y: 25 },
   { x: 28, y: 23 },
   { x: 27, y: 22 },
   { x: 26, y: 21 },
   WEST_MINES["mine-east"].unload,
+  { x: 27, y: 24 },
+  { x: 26, y: 25 },
 ];
+
+export const WEST_MINE_ROADS: Readonly<Record<MineJob, readonly Coord[]>> = {
+  "mine-west": westMineRoads,
+  "mine-east": eastMineRoads,
+};
+const mineRoads = [...westMineRoads, ...eastMineRoads];
 
 const controllerRoads: readonly Coord[] = [
   { x: 24, y: 27 },

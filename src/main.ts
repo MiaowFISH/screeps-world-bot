@@ -108,12 +108,12 @@ function handleOrphanCreeps(creeps: readonly Creep[], states: readonly RoomState
     if (!target) continue;
     if (creep.room.name === target) {
       creep.memory.room = target;
+      if (creep.memory.role === CreepRole.WORKER) creep.memory.role = CreepRole.BUILDER;
       delete creep.memory.sourceId;
       delete creep.memory.miningSpot;
       delete creep.memory.logisticsJob;
       delete creep.memory.logisticsMine;
       delete creep.memory.westSupport;
-      delete creep.memory.westDelivered;
       delete creep.memory.westJob;
       delete creep.memory.stuck;
       delete creep.memory.energyWaitTicks;

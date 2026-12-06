@@ -1,9 +1,19 @@
 import { pickBuildTargetId } from "../room/build.js";
+import { BUILDER_WORK_RANGE } from "../room/builderStations.js";
 import { sameTile } from "../room/logisticsLayout.js";
 import { harvestAtSpot } from "../room/mining.js";
 import type { RoomState } from "../room/roomState.js";
 import type { WestEconomy } from "../room/westEconomy.js";
-import { WEST_CONTROLLER_DOCK, WEST_HUB, WEST_MINES, WEST_ROAD_KEYS, WEST_ROOM, WEST_UPGRADE_STANDS } from "../room/westLayout.js";
+import {
+  WEST_CONTROLLER_DOCK,
+  WEST_HUB,
+  WEST_MINE_JOBS,
+  WEST_MINE_ROADS,
+  WEST_MINES,
+  WEST_ROAD_KEYS,
+  WEST_ROOM,
+  WEST_UPGRADE_STANDS,
+} from "../room/westLayout.js";
 import { CreepRole } from "../types.js";
 import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
 import { findEnergyTarget, isWorking, pickupLooseEnergy } from "./energy.js";
@@ -36,10 +46,53 @@ function gather(creep: Creep, state: RoomState): void {
   if (source) harvestAtSpot(creep, source, state);
 }
 
-export function runWestBuilder(creep: Creep, state: RoomState, carrierNearby = false): void {
-  const sites = state.constructionSites.filter(({ my }) => my);
+function pickWestBuildSite(state: RoomState, accept?: (site: ConstructionSite) => boolean): ConstructionSite | undefined {
+  const sites = state.constructionSites.filter((site) => site.my && (accept?.(site) ?? true));
   const siteId = pickBuildTargetId(sites, { sources: state.sources, spawns: state.spawns });
-  const site = sites.find(({ id }) => id === siteId);
+  return sites.find(({ id }) => id === siteId);
+}
+
+export function runWestBootstrapWorker(creep: Creep, state: RoomState): void {
+  const job = creep.memory.logisticsMine;
+  const mine = job && state.west?.mines[job];
+  if (!mine) return;
+
+  const { source, box } = mine;
+  const atSource = creep.pos.isNearTo(source);
+  const energy = creep.store[RESOURCE_ENERGY];
+  const free = creep.store.getFreeCapacity(RESOURCE_ENERGY);
+  if (creep.memory.sourceId !== source.id) {
+    if (!atSource) {
+      if (energy > 0) creep.drop(RESOURCE_ENERGY);
+      else harvestAtSpot(creep, source, state);
+      return;
+    }
+    creep.memory.sourceId = source.id;
+  }
+
+  const working = isWorking(creep.memory.building === true, energy, free);
+  creep.memory.building = working;
+  if (working) {
+    const site = pickWestBuildSite(
+      state,
+      ({ structureType, pos }) =>
+        !WEST_MINE_JOBS.some(
+          (other) =>
+            other !== job &&
+            ((structureType === STRUCTURE_CONTAINER && sameTile(pos, WEST_MINES[other].box)) ||
+              (structureType === STRUCTURE_ROAD && WEST_MINE_ROADS[other].some((tile) => sameTile(pos, tile)))),
+        ),
+    );
+    if (site && creep.build(site) === ERR_NOT_IN_RANGE) moveCreepTo(creep, site, { range: BUILDER_WORK_RANGE });
+    return;
+  }
+
+  if (box && box.store[RESOURCE_ENERGY] >= free) withdraw(creep, box);
+  else if (source.energy > 0) harvestAtSpot(creep, source, state);
+}
+
+function runWestBuilder(creep: Creep, state: RoomState): void {
+  const site = pickWestBuildSite(state);
   const road = creep.pos.findClosestByRange((state.roads ?? []).filter(({ hits, hitsMax }) => hitsMax - hits >= 1000));
   const target = site ?? road;
   const energy = creep.store[RESOURCE_ENERGY];
@@ -49,7 +102,7 @@ export function runWestBuilder(creep: Creep, state: RoomState, carrierNearby = f
   }
   const working = isWorking(creep.memory.building === true, energy, creep.store.getFreeCapacity(RESOURCE_ENERGY));
   creep.memory.building = working;
-  if (working || carrierNearby || (energy > 0 && creep.pos.inRangeTo(target, 3))) {
+  if (working || (energy > 0 && creep.pos.inRangeTo(target, 3))) {
     if (!creep.pos.inRangeTo(target, 3)) moveCreepTo(creep, target, { range: 3 });
     else if (energy > 0) {
       if (site) creep.build(site);
