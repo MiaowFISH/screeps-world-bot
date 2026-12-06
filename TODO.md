@@ -8,6 +8,7 @@
 ## 进行中
 
 - E28S57 分阶段物流已实现，并已用私有服引擎回放施工交接、固定升级、矿箱与短驳取货。待公开世界灰度观察。
+- E27S57 东北入口通道的 1 Builder + 分批 Carrier 已实现并通过私有服引擎回放（23 格 / 28,500 能量 / 约 1,300 tick 完成 / 约 1,360 tick 回收）。待公开世界灰度观察。
 
 ## 下一步
 
@@ -21,6 +22,7 @@
 
 ## 已完成
 
+- [x] E27S57 入口通道分批增援（2026-12-07）：Builder `8W2C8M`，Carrier `13C13M` 按已建进度 0% 3 辆、5% 5 辆、10% 7 辆、20% 8 辆；不再一次补满 11 辆。真实回放中 23 格全部完成，`westEntrance` 自动清除，班组回收，本地 Worker 0 次抢入口工地；`test/scenarios/west-expansion.cjs` 的 `entrance` 场景覆盖工地顺序、分批阵容、取能/交货和清理
 - [x] E28S57 蓝图 v2（2026-12-04）：按新 room planner JSON 更新为 5 extension + 42 road + 1 container (31,32)；新增 road (31,33)/(30,32)/(29,31)/(28,30)/(27,29)；另外四个 container (28,29)/(29,30)/(30,31)/(27,28) 已从蓝图撤掉，写入 `removedContainers` 只清理旧工地（每个 5000 能量，暂不建）；`nextBlueprintAction` 顺序为前 2 ext → 全部 road → 剩余 ext → container，container 允许 plain/swamp，其它蓝图外 container 工地保留；`blueprintPlanSignature` 纳入 container 数量，container 掉落后会重新规划；`test/blueprint.test.ts` 与 `test/build-plan.test.ts` 覆盖
 - [x] harvester 远距离投递折返（2026-12-04）：`src/role/harvester.ts` 新增 `preferEnergyDelivery`，比较「去投递 + 投递后回 source」与「去建造/控制器 + 回 source」的完整行程，只有投递不亏才接受；`src/role/energy.ts` 的 `findEnergyTarget`/`deliverEnergy` 增加 accept 过滤；`test/harvester.test.ts` 覆盖控制器旁不折返与 ext 旁正常投递
 - [x] 容器能量路由（2026-12-04）：`findEnergyTarget`/`deliverEnergy` 纳入 container，投递顺序 ext/spawn → 低 tower → container（优先已有能量最多，fill 相同按离 spawn 距离、再按固定坐标顺序，保证填满一个再换）→ storage → 高 tower；容器/storage 只在 spawn/ext 全满后接收；容器建成后 builder/upgrader 只从 container/storage 取能，ext 留给产兵；无容器时允许取 ext 零头（26 也取），但 role 会继续等到满仓才走

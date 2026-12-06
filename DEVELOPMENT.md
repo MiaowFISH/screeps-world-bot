@@ -397,7 +397,9 @@ ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nv
 
 西房取得控制权后按 `src/room/westLayout.ts` 中的建筑和物流坐标施工。两个矿箱并行开工，中央箱完成后两名 Worker 各自沿矿运通道逐格铺路，随后合力建设 Spawn。Worker 满仓开始一轮施工，用空后回矿。旧 Builder 转为 Worker，旧跨房 Carrier 返回母房。中央驳首次为西房 Spawn 或 Extension 送能后，母房停止派员，在西房的 Worker 改由西房调度。删除 `Memory.rooms.E28S57.westExpansion` 可撤回开拓队，西房的本地施工可通过其 `manualLayout` 暂停。
 
-私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、本地地图缓存中 `E28S57` 与 `E27S57` 的地形 JSON、西房蓝图，以及 MMO `E28S57` 的 `room-objects` 快照 JSON。可再传 `opening`、`mine-roads` 或 `handoff` 单独运行开荒、铺路或交接。
+东北入口通道是 `(48,7) → (38,7) → (26,19)` 的 23 格 road，共 28,500 能量。母房派 1 名 Builder `8W2C8M` 专用施工，Carrier 用 `13C13M`，按“已建 road + 当前工地进度”分批投放：0% 时 3 辆，5% 时补到 5 辆，10% 时补到 7 辆，20% 时补到 8 辆。8 辆比一次补满 11 辆省 3,900 能量（15,600 → 11,700），模拟完成时间慢约 7%；真实引擎回放约 1,300 tick 完成、约 1,360 tick 回收。施工期间 `planWestConstruction` 只铺入口蓝图，本地 Worker 跳过入口工地；完成后自动删除 `westEntrance` 标记并回收班组。删除 `Memory.rooms.E28S57.westExpansion` 时也会清掉该标记，恢复本地施工。
+
+私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、本地地图缓存中 `E28S57` 与 `E27S57` 的地形 JSON、西房蓝图，以及 MMO `E28S57` 的 `room-objects` 快照 JSON。可再传 `opening`、`mine-roads`、`handoff` 或 `entrance` 单独运行开荒、铺路、交接或入口通道。
 
 ## 私有服链路体检
 

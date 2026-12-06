@@ -4,6 +4,7 @@ import { sameTile } from "../room/logisticsLayout.js";
 import { harvestAtSpot } from "../room/mining.js";
 import type { RoomState } from "../room/roomState.js";
 import type { WestEconomy } from "../room/westEconomy.js";
+import { isWestEntranceTile } from "../room/westEntrance.js";
 import {
   WEST_CONTROLLER_DOCK,
   WEST_HUB,
@@ -76,6 +77,7 @@ export function runWestBootstrapWorker(creep: Creep, state: RoomState): void {
     const site = pickWestBuildSite(
       state,
       ({ structureType, pos }) =>
+        (!state.room.memory.westEntrance || !isWestEntranceTile(pos)) &&
         !WEST_MINE_JOBS.some(
           (other) =>
             other !== job &&

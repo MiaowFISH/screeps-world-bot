@@ -26,6 +26,33 @@ const foreignId = "former-owner";
 const blueprint = read(blueprintFile).buildings;
 const tileKey = ({ x, y }) => `${x},${y}`;
 const terrain = { [home]: read(homeTerrainFile).terrain, [west]: read(westTerrainFile).terrain };
+const entranceRoads = [
+  { x: 48, y: 7 },
+  { x: 47, y: 7 },
+  { x: 46, y: 7 },
+  { x: 45, y: 7 },
+  { x: 44, y: 7 },
+  { x: 43, y: 7 },
+  { x: 42, y: 7 },
+  { x: 41, y: 7 },
+  { x: 40, y: 7 },
+  { x: 39, y: 7 },
+  { x: 38, y: 7 },
+  { x: 37, y: 8 },
+  { x: 36, y: 9 },
+  { x: 35, y: 10 },
+  { x: 34, y: 11 },
+  { x: 33, y: 12 },
+  { x: 32, y: 13 },
+  { x: 31, y: 14 },
+  { x: 30, y: 15 },
+  { x: 29, y: 16 },
+  { x: 28, y: 17 },
+  { x: 27, y: 18 },
+  { x: 26, y: 19 },
+];
+const entranceKeys = new Set(entranceRoads.map(tileKey));
+const entranceEnergy = entranceRoads.reduce((sum, tile) => sum + (Number(terrain[west][50 * tile.y + tile.x]) & 2 ? 1500 : 300), 0);
 const terrainBuffer = new SharedArrayBuffer(5000);
 const roomOffsets = { [home]: 0, [west]: 2500 };
 for (const [name, offset] of Object.entries(roomOffsets)) new Uint8Array(terrainBuffer, offset, 2500).set(Uint8Array.from(terrain[name], Number));
@@ -378,8 +405,218 @@ async function checkHandoff() {
   );
 }
 
+function prepareEntrance(world) {
+  for (const [id, object] of Object.entries(world[west])) {
+    if (object.type === "road" || object.type === "container") delete world[west][id];
+  }
+  for (const [index, [x, y]] of [
+    [7, 20],
+    [39, 25],
+  ].entries()) {
+    const id = `box-site-${index}`;
+    world[west][id] = {
+      _id: id,
+      type: "constructionSite",
+      structureType: "container",
+      x,
+      y,
+      progress: 0,
+      progressTotal: 5000,
+      user: userId,
+      room: west,
+    };
+  }
+}
+
+function findCreep(world, name) {
+  for (const room of [home, west]) {
+    const creep = Object.values(world[room]).find((object) => object.type === "creep" && object.name === name);
+    if (creep) return creep;
+  }
+}
+
+function expectedBody(creep, role) {
+  const count = (type) => creep.body.filter((part) => part.type === type).length;
+  if (role === "builder") {
+    assert.equal(count("work"), 8);
+    assert.equal(count("carry"), 2);
+    assert.equal(count("move"), 8);
+  } else {
+    assert.equal(count("carry"), 13);
+    assert.equal(count("move"), 13);
+  }
+}
+
+async function checkEntrance() {
+  const created = [];
+  const createdKeys = new Set();
+  const carrierNames = new Set();
+  const builderNames = new Set();
+  const withdrawNames = new Set();
+  const transferNames = new Set();
+  const localBuildNames = new Set();
+  const checkedBodies = new Set();
+  const roleStartedAt = new Map();
+  let builderName;
+  let builderId;
+  let firstBuilderName;
+  let startedAt;
+  let completedAt;
+  let clearedAt;
+  let recycledAt;
+  let firstDeliveryAt;
+  let firstBuilderMissingAt;
+  let transferRequests = 0;
+  let builderBuilds = 0;
+  let localBuilds = 0;
+  let maxCarriers = 0;
+  let last;
+
+  await run(
+    true,
+    3600,
+    (time, world, memory, intents) => {
+      const westMemory = memory.rooms[west] ?? {};
+      if (westMemory.westEntrance) startedAt ??= time;
+
+      for (const site of Object.values(world[west])) {
+        if (site.type !== "constructionSite" || site.structureType !== "road") continue;
+        const key = tileKey(site);
+        if (!entranceKeys.has(key) || createdKeys.has(key)) continue;
+        createdKeys.add(key);
+        created.push({ key, time, total: site.progressTotal, user: site.user });
+      }
+
+      let currentCarriers = 0;
+      for (const [name, unit] of Object.entries(memory.creeps)) {
+        if (unit.westSupport === "entrance-builder") {
+          if (!roleStartedAt.has(name)) {
+            roleStartedAt.set(name, time);
+            console.log(`[entrance] ${time} builder memory ${name}`);
+          }
+          builderNames.add(name);
+          firstBuilderName ??= name;
+          builderName ??= name;
+        } else if (unit.westSupport === "entrance-carrier") {
+          if (!roleStartedAt.has(name)) {
+            roleStartedAt.set(name, time);
+            console.log(`[entrance] ${time} carrier memory ${name}`);
+          }
+          carrierNames.add(name);
+          currentCarriers += 1;
+        }
+      }
+      maxCarriers = Math.max(maxCarriers, currentCarriers);
+      if (firstBuilderName && !memory.creeps[firstBuilderName] && firstBuilderMissingAt === undefined) {
+        firstBuilderMissingAt = time;
+        console.log(`[entrance] ${time} first builder memory gone ${firstBuilderName}`);
+      }
+
+      for (const name of [...builderNames, ...carrierNames]) {
+        if (checkedBodies.has(name)) continue;
+        const creep = findCreep(world, name);
+        if (!creep) continue;
+        console.log(`[entrance] ${time} ${builderNames.has(name) ? "builder" : "carrier"} born ${name}`);
+        expectedBody(creep, builderNames.has(name) ? "builder" : "carrier");
+        checkedBodies.add(name);
+      }
+
+      const builder = builderName && findCreep(world, builderName);
+      if (builder) builderId ??= builder._id;
+
+      const storageId = Object.values(world[home]).find((object) => object.type === "storage")?._id;
+      const namesById = new Map();
+      for (const room of [home, west]) {
+        for (const object of Object.values(world[room])) {
+          if (object.type === "creep") namesById.set(object._id, object.name);
+        }
+      }
+      for (const [id, actions] of Object.entries(intents)) {
+        const name = namesById.get(id);
+        const unit = name && memory.creeps[name];
+        if (!unit?.westSupport) continue;
+        if (storageId && actions.withdraw?.id === storageId) withdrawNames.add(name);
+        if (builderId && actions.transfer?.id === builderId) {
+          transferNames.add(name);
+          transferRequests += actions.transfer.amount ?? 0;
+        }
+        if (!actions.build?.id) continue;
+        const site = Object.values(world[west]).find((object) => object._id === actions.build.id);
+        if (!site || !entranceKeys.has(tileKey(site))) continue;
+        if (unit.westSupport === "entrance-builder") builderBuilds += 1;
+        else {
+          localBuilds += 1;
+          localBuildNames.add(name);
+        }
+      }
+      if (transferRequests > 0 && firstDeliveryAt === undefined) {
+        firstDeliveryAt = time;
+        console.log(`[entrance] ${time} first carrier transfer request, total=${transferRequests}`);
+      }
+
+      const built = new Set(
+        Object.values(world[west])
+          .filter((object) => object.type === "road")
+          .map(tileKey),
+      );
+      const builtKeys = [...entranceKeys].filter((key) => built.has(key));
+      if (builtKeys.length === entranceKeys.size) completedAt ??= time;
+      if (startedAt && completedAt && !westMemory.westEntrance) clearedAt ??= time;
+      const stillActive = Object.values(memory.creeps).some((unit) => unit.westSupport === "entrance-builder" || unit.westSupport === "entrance-carrier");
+      if (completedAt && !stillActive) recycledAt ??= time;
+
+      last = {
+        time,
+        built: builtKeys.length,
+        sites: created.length,
+        carriers: currentCarriers,
+        transferRequests,
+        startedAt,
+        completedAt,
+        clearedAt,
+        recycledAt,
+        westEntrance: westMemory.westEntrance,
+      };
+      if (time % 100 === 0) {
+        const builder = builderName && findCreep(world, builderName);
+        const westVisible = Object.values(world[west]).some((object) => object.type === "creep" && object.user === userId);
+        console.log(
+          `[entrance] ${time} built=${last.built} ${builtKeys.slice(-3).join("|")} sites=${created.length} site0=${created[0]?.key ?? "-"} user=${created[0]?.user ?? "-"} carriers=${currentCarriers} transferRequests=${transferRequests} builderBuilds=${builderBuilds} localBuilds=${localBuilds} local=${[...localBuildNames].join(",")} builder=${builder?.name ?? "-"}@${builder ? tileKey(builder) : "-"} energy=${builder?.store?.energy ?? "-"} westVisible=${westVisible} flag=${westMemory.westEntrance ?? "-"}`,
+        );
+      }
+      return Boolean(recycledAt);
+    },
+    prepareEntrance,
+  );
+
+  assert.equal(created.length, entranceRoads.length, JSON.stringify({ created, last }));
+  assert.deepEqual(
+    created.map(({ key }) => key),
+    entranceRoads.map(tileKey),
+    JSON.stringify({ created, last }),
+  );
+  assert.equal(
+    created.reduce((sum, entry) => sum + (entry.total ?? 0), 0),
+    entranceEnergy,
+    JSON.stringify({ created, entranceEnergy, last }),
+  );
+  assert.equal(builderNames.size, 1, JSON.stringify({ builderNames: [...builderNames], last }));
+  assert(carrierNames.size <= 8, JSON.stringify({ carrierNames: [...carrierNames], last }));
+  assert.equal(carrierNames.size, 8, JSON.stringify({ carrierNames: [...carrierNames], last }));
+  assert(maxCarriers <= 8, JSON.stringify({ maxCarriers, last }));
+  assert(builderBuilds > 0, JSON.stringify({ builderBuilds, last }));
+  assert.equal(localBuilds, 0, JSON.stringify({ localBuilds, last }));
+  assert(withdrawNames.size > 0, JSON.stringify({ withdrawNames: [...withdrawNames], last }));
+  assert(transferNames.size > 0, JSON.stringify({ transferNames: [...transferNames], last }));
+  assert(startedAt && completedAt && clearedAt && recycledAt, JSON.stringify(last));
+  console.log(
+    `Entrance builder + ${carrierNames.size} staged carriers completed ${created.length} roads (${entranceEnergy} energy): started=${startedAt}, firstTransfer=${firstDeliveryAt}, completed=${completedAt}, cleared=${clearedAt}, builderRetired=${firstBuilderMissingAt}, recycled=${recycledAt}, transferRequests=${transferRequests}, maxCarriers=${maxCarriers}`,
+  );
+}
+
 (async () => {
   if (!scenario || scenario === "opening") await checkOpening();
   if (!scenario || scenario === "mine-roads") await checkMineRoads();
   if (!scenario || scenario === "handoff") await checkHandoff();
+  if (scenario === "entrance") await checkEntrance();
 })();

@@ -1,6 +1,6 @@
 import type { LogisticsJob, MineJob } from "./room/logisticsLayout.js";
 
-export type WestDispatch = { job: "scout" | "claimer" } | { job: "worker"; mine: MineJob };
+export type WestDispatch = { job: "scout" | "claimer" } | { job: "worker"; mine: MineJob } | { job: "entrance-builder" } | { job: "entrance-carrier" };
 export type WestSupport = WestDispatch["job"] | "carrier" | "builder";
 export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "controller-carrier";
 
@@ -70,6 +70,8 @@ declare global {
     expansionRoad?: true;
     /** 母房开启西侧扩建，接管后停止从母房补员。 */
     westExpansion?: true;
+    /** 西房东北入口通道施工中；由母房增援班组负责。 */
+    westEntrance?: true;
     /** 西房的本地物流已为产兵建筑送过能量。 */
     westLocalSupply?: true;
   }

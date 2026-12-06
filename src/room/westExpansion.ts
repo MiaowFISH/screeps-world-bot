@@ -3,12 +3,21 @@ import { getWorkerBody } from "../utils/body.js";
 import { isRoomEnabled } from "./config.js";
 import { expansionRoadActive } from "./expansionRoad.js";
 import { collectCountedMemories, type RoomState } from "./roomState.js";
+import {
+  getWestEntranceBuilderBody,
+  getWestEntranceCarrierBody,
+  nextWestEntranceDispatch,
+  westEntranceComplete,
+  westEntranceProgress,
+} from "./westEntrance.js";
 import { WEST_HOME, WEST_MINE_JOBS, WEST_ROOM } from "./westLayout.js";
 
 export interface WestExpansion {
   state?: RoomState;
   open: boolean;
   handedOff: boolean;
+  entranceActive: boolean;
+  entranceBuilder?: Creep;
   next?: WestDispatch;
 }
 
@@ -16,11 +25,15 @@ export const WEST_SUPPORT_ROLES: Readonly<Record<WestDispatch["job"], CreepRole>
   scout: CreepRole.SCOUT,
   claimer: CreepRole.CLAIMER,
   worker: CreepRole.WORKER,
+  "entrance-builder": CreepRole.BUILDER,
+  "entrance-carrier": CreepRole.CARRIER,
 };
 
 export function westSupportBody(role: WestDispatch["job"], capacity: number): BodyPartConstant[] {
   if (role === "scout") return [MOVE];
   if (role === "claimer") return [CLAIM, MOVE, MOVE, MOVE];
+  if (role === "entrance-builder") return getWestEntranceBuilderBody(capacity);
+  if (role === "entrance-carrier") return getWestEntranceCarrierBody(capacity);
   return getWorkerBody(capacity);
 }
 
@@ -44,7 +57,13 @@ function assignWestMines(memories: readonly CreepMemory[]) {
 
 export function collectWestExpansion(states: readonly RoomState[]): WestExpansion | undefined {
   const home = states.find(({ room }) => room.name === WEST_HOME);
-  if (!home?.room.memory.westExpansion || !isRoomEnabled(Memory, WEST_ROOM)) return;
+  if (!home) return;
+  if (!home.room.memory.westExpansion) {
+    const westMemory = Memory.rooms[WEST_ROOM];
+    if (westMemory?.westEntrance) delete westMemory.westEntrance;
+    return;
+  }
+  if (!isRoomEnabled(Memory, WEST_ROOM)) return;
   const room = Game.rooms[WEST_ROOM];
   const state = states.find(({ room }) => room.name === WEST_ROOM);
   if (state && !state.spawns.some((spawn) => spawn.isActive())) delete state.room.memory.westLocalSupply;
@@ -53,20 +72,37 @@ export function collectWestExpansion(states: readonly RoomState[]): WestExpansio
   const owner = home.room.controller?.owner?.username;
   const canClaim = !controller || controller.my || (!controller.owner && (!controller.reservation || controller.reservation.username === owner));
   const hostiles = state?.hostiles ?? room?.find(FIND_HOSTILE_CREEPS);
-  const open = canClaim && !handedOff && !expansionRoadActive(home) && !hostiles?.length;
-  const plan: WestExpansion = { state, open, handedOff };
+  const safe = canClaim && !hostiles?.length;
+  const routeReady = !expansionRoadActive(home);
+  const open = safe && routeReady && !handedOff;
+  const plan: WestExpansion = { state, open, handedOff, entranceActive: false };
   const memories = collectCountedMemories(home.creeps, home.spawningMemories);
   const mines = assignWestMines(memories);
-  if (!open) return plan;
 
-  if (!controller) {
-    if (!memories.some(({ westSupport }) => westSupport === "scout" || westSupport === "claimer" || westSupport === "worker")) plan.next = { job: "scout" };
-  } else if (!controller.my) {
-    const owned = Object.values(Game.rooms).filter((visibleRoom) => visibleRoom.controller?.my).length;
-    if (owned < Game.gcl.level && !memories.some(({ westSupport }) => westSupport === "claimer")) plan.next = { job: "claimer" };
-  } else {
-    const mine = WEST_MINE_JOBS.find((job) => !mines.has(job));
-    if (mine) plan.next = { job: "worker", mine };
+  if (open) {
+    if (!controller) {
+      if (!memories.some(({ westSupport }) => westSupport === "scout" || westSupport === "claimer" || westSupport === "worker")) plan.next = { job: "scout" };
+    } else if (!controller.my) {
+      const owned = Object.values(Game.rooms).filter((visibleRoom) => visibleRoom.controller?.my).length;
+      if (owned < Game.gcl.level && !memories.some(({ westSupport }) => westSupport === "claimer")) plan.next = { job: "claimer" };
+    } else {
+      const mine = WEST_MINE_JOBS.find((job) => !mines.has(job));
+      if (mine) plan.next = { job: "worker", mine };
+    }
+    if (plan.next) return plan;
+  }
+
+  const westController = state?.room.controller;
+  plan.entranceActive = safe && routeReady && !!state && westController?.my === true && !westEntranceComplete(state);
+  if (plan.entranceActive) {
+    if (!state!.room.memory.westEntrance) state!.room.memory.westEntrance = true;
+    plan.entranceBuilder = home.creeps.find((creep) => !creep.spawning && creep.memory.westSupport === "entrance-builder");
+    const builders = memories.filter(({ westSupport }) => westSupport === "entrance-builder").length;
+    const carriers = memories.filter(({ westSupport }) => westSupport === "entrance-carrier").length;
+    const next = nextWestEntranceDispatch(builders, carriers, westEntranceProgress(state!));
+    if (next) plan.next = { job: next };
+  } else if (state?.room.memory.westEntrance && westController?.my && westEntranceComplete(state)) {
+    delete state.room.memory.westEntrance;
   }
   return plan;
 }

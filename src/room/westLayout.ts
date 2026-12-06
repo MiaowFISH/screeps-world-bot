@@ -104,7 +104,8 @@ const productionRoads: readonly Coord[] = [
   { x: 25, y: 26 },
 ];
 
-const entranceRoads: readonly Coord[] = [
+/** 从母房东门进入西房后，沿东北边缘接到中央箱的通道；按近端到远端排序。 */
+export const WEST_ENTRANCE_ROADS: readonly Coord[] = [
   WEST_GATE,
   { x: 47, y: 7 },
   { x: 46, y: 7 },
@@ -116,18 +117,18 @@ const entranceRoads: readonly Coord[] = [
   { x: 40, y: 7 },
   { x: 39, y: 7 },
   { x: 38, y: 7 },
-  { x: 26, y: 19 },
-  { x: 27, y: 18 },
-  { x: 28, y: 17 },
-  { x: 29, y: 16 },
-  { x: 30, y: 15 },
-  { x: 31, y: 14 },
-  { x: 32, y: 13 },
-  { x: 33, y: 12 },
-  { x: 34, y: 11 },
-  { x: 35, y: 10 },
-  { x: 36, y: 9 },
   { x: 37, y: 8 },
+  { x: 36, y: 9 },
+  { x: 35, y: 10 },
+  { x: 34, y: 11 },
+  { x: 33, y: 12 },
+  { x: 32, y: 13 },
+  { x: 31, y: 14 },
+  { x: 30, y: 15 },
+  { x: 29, y: 16 },
+  { x: 28, y: 17 },
+  { x: 27, y: 18 },
+  { x: 26, y: 19 },
 ];
 
 const extensions: readonly Coord[] = [
@@ -153,7 +154,8 @@ const extensions: readonly Coord[] = [
   { x: 21, y: 25 },
 ];
 
-export const WEST_ROAD_KEYS = new Set([...mineRoads, ...controllerRoads, ...productionRoads, ...entranceRoads].map(westTileKey));
+export const WEST_ROAD_KEYS = new Set([...mineRoads, ...controllerRoads, ...productionRoads, ...WEST_ENTRANCE_ROADS].map(westTileKey));
+export const WEST_ENTRANCE_ROAD_KEYS = new Set(WEST_ENTRANCE_ROADS.map(westTileKey));
 
 const phases = [
   [
@@ -163,7 +165,7 @@ const phases = [
   ],
   [...projects("extension", extensions.slice(0, 5)), ...projects("container", [WEST_CONTROLLER_BOX]), ...projects("road", controllerRoads)],
   [...projects("tower", [{ x: 23, y: 27 }]), ...projects("extension", extensions.slice(5, 10)), ...projects("road", productionRoads)],
-  [...projects("extension", extensions.slice(10)), ...projects("storage", [{ x: 22, y: 26 }]), ...projects("road", entranceRoads)],
+  [...projects("extension", extensions.slice(10)), ...projects("storage", [{ x: 22, y: 26 }]), ...projects("road", WEST_ENTRANCE_ROADS)],
 ];
 
 export function westProjectKey(type: string, point: Coord): string {
