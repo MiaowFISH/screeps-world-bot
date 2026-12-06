@@ -393,7 +393,7 @@ ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nv
 
 ## E27S57 西房扩建
 
-部署后，在 `shard3` 的控制台执行 `Memory.rooms.E28S57.westExpansion = true` 启动西房开拓。母房增援路仍在施工时先完成该路段。Scout 提供西房视野，GCL 有空位且控制器可占领时再派 Claimer。占领后母房为两座矿各派一名空载 Worker，由它们就地采矿供能。
+部署后，在 `shard3` 的控制台执行 `Memory.rooms.E28S57.westExpansion = true` 启动西房开拓。母房增援路仍在施工时先完成该路段。Scout 提供西房视野，GCL 有空位且控制器可占领时再派 Claimer。占领后母房为两座矿各派一名空载 Worker，由它们就地采矿供能。Worker 目标身体是 `5W/2C/13M`，空载沼泽 2 tick 走一格；预算不足时减少 WORK，MOVE 按同一目标重算。
 
 西房取得控制权后按 `src/room/westLayout.ts` 中的建筑和物流坐标施工。两个矿箱并行开工，中央箱完成后两名 Worker 各自沿矿运通道逐格铺路，随后合力建设 Spawn。Worker 满仓开始一轮施工，用空后回矿。旧 Builder 转为 Worker，旧跨房 Carrier 返回母房。中央驳首次为西房 Spawn 或 Extension 送能后，母房停止派员，在西房的 Worker 改由西房调度。删除 `Memory.rooms.E28S57.westExpansion` 可撤回开拓队，西房的本地施工可通过其 `manualLayout` 暂停。
 

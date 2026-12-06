@@ -250,9 +250,10 @@ async function checkOpening() {
       if (type !== "creep" || worker?.westSupport !== "worker") continue;
 
       const parts = object.body.map(({ type }) => type);
-      assert.equal(parts.filter((part) => part === "work").length, 3);
+      assert.equal(parts.filter((part) => part === "work").length, 5);
       assert.equal(parts.filter((part) => part === "carry").length, 2);
-      assert.equal(parts.filter((part) => part === "move").length, 15);
+      const moveParts = parts.filter((part) => part === "move").length;
+      assert.equal(moveParts, 13);
       const position = tileKey(object);
       const actions = intents[object._id] ?? {};
       if (actions.harvest) {
@@ -267,7 +268,8 @@ async function checkOpening() {
       if (actions.build && harvestPositions.get(name) === position) stationary.add(worker.logisticsMine);
       const swamp = (Number(terrain[west][50 * y + x]) & 2) !== 0;
       if (swamp && previousPositions.has(name) && previousPositions.get(name) !== position && !object.store.energy) {
-        assert.equal(object.fatigue, 0, `${name} still tired after an empty swamp step`);
+        const detail = `${name} at ${position} tick=${time} fatigue=${object.fatigue} body=${parts.join(",")}`;
+        assert(object.fatigue <= 2 * moveParts, `${detail}: empty swamp step should need at most one rest tick`);
         swamps.add(worker.logisticsMine);
       }
       previousPositions.set(name, position);

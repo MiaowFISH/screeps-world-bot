@@ -24,6 +24,33 @@ export function getBodyCost(body: readonly BodyPartConstant[]): number {
   return cost;
 }
 
+/** 通用 Worker 的目标编制：5 WORK、2 CARRY，空载沼泽 2 tick 走一格。 */
+export const WORKER_MAX_WORK = 5;
+export const WORKER_CARRY = 2;
+export const WORKER_SWAMP_TICKS = 2;
+
+/**
+ * 空载时 WORK 在沼泽每格产生 10 点疲劳，每个 MOVE 每 tick 消除 2 点。
+ * 要让 work 个 WORK 在 ticksPerTile 个 tick 内走一格，至少需要这么多 MOVE。
+ */
+export function getEmptySwampMoveParts(work: number, ticksPerTile = WORKER_SWAMP_TICKS): number {
+  return Math.ceil((work * 10) / (2 * ticksPerTile));
+}
+
+/** 通用 Worker：预算够时 5W2C，MOVE 按空载沼泽 2 tick/格计算；不够则减少 WORK。 */
+export function getWorkerBody(capacity: number): BodyPartConstant[] {
+  for (let work = WORKER_MAX_WORK; work > 0; work -= 1) {
+    const move = getEmptySwampMoveParts(work);
+    const body: BodyPartConstant[] = [
+      ...Array.from({ length: work }, () => WORK),
+      ...Array.from({ length: WORKER_CARRY }, () => CARRY),
+      ...Array.from({ length: move }, () => MOVE),
+    ];
+    if (getBodyCost(body) <= capacity) return body;
+  }
+  return [];
+}
+
 export function getCarrierBody(carry: number, move: number, energy: number): BodyPartConstant[] {
   const parts = Math.min(carry + move, Math.floor(energy / 50));
   if (parts < 2) return [];

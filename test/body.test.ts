@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { CreepRole } from "../src/types";
-import { getBodyCost, getCreepBody } from "../src/utils/body";
+import { getBodyCost, getCreepBody, getEmptySwampMoveParts, getWorkerBody, WORKER_CARRY, WORKER_MAX_WORK, WORKER_SWAMP_TICKS } from "../src/utils/body";
 
 const basicBody: BodyPartConstant[] = ["work", "carry", "move"];
 const fullBody: BodyPartConstant[] = ["work", "work", "work", "work", "carry", "carry", "carry", "carry", "move", "move", "move", "move"];
@@ -11,6 +11,40 @@ describe("getBodyCost", () => {
     expect(getBodyCost(basicBody)).toBe(200);
     expect(getBodyCost(["work", "work", "carry", "move"])).toBe(300);
     expect(getBodyCost(fullBody)).toBe(800);
+  });
+});
+
+describe("getEmptySwampMoveParts", () => {
+  it("uses 10 fatigue per WORK and 2 recovery per MOVE", () => {
+    expect(getEmptySwampMoveParts(1)).toBe(3);
+    expect(getEmptySwampMoveParts(3)).toBe(8);
+    expect(getEmptySwampMoveParts(5)).toBe(13);
+    expect(getEmptySwampMoveParts(5, 1)).toBe(25);
+  });
+});
+
+describe("getWorkerBody", () => {
+  it("builds the 5W2C13M worker when the budget allows", () => {
+    const body = getWorkerBody(1300);
+    expect(body).toEqual([
+      ...Array.from({ length: WORKER_MAX_WORK }, () => "work"),
+      ...Array.from({ length: WORKER_CARRY }, () => "carry"),
+      ...Array.from({ length: 13 }, () => "move"),
+    ]);
+    expect(getBodyCost(body)).toBe(1250);
+    expect(WORKER_SWAMP_TICKS).toBe(2);
+  });
+
+  it("keeps the empty-swamp speed target when the budget is lower", () => {
+    const body = getWorkerBody(800);
+    expect(body.filter((part) => part === "work")).toHaveLength(3);
+    expect(body.filter((part) => part === "carry")).toHaveLength(2);
+    expect(body.filter((part) => part === "move")).toHaveLength(8);
+    expect(getBodyCost(body)).toBe(800);
+  });
+
+  it("returns no body when even one WORK cannot fit", () => {
+    expect(getWorkerBody(349)).toEqual([]);
   });
 });
 

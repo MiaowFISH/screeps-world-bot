@@ -1,4 +1,5 @@
 import { CreepRole, type WestDispatch } from "../types.js";
+import { getWorkerBody } from "../utils/body.js";
 import { isRoomEnabled } from "./config.js";
 import { expansionRoadActive } from "./expansionRoad.js";
 import { collectCountedMemories, type RoomState } from "./roomState.js";
@@ -20,11 +21,7 @@ export const WEST_SUPPORT_ROLES: Readonly<Record<WestDispatch["job"], CreepRole>
 export function westSupportBody(role: WestDispatch["job"], capacity: number): BodyPartConstant[] {
   if (role === "scout") return [MOVE];
   if (role === "claimer") return [CLAIM, MOVE, MOVE, MOVE];
-  // 空载时每个 WORK 在沼泽产生 10 疲劳，配五个 MOVE；至少留一个 CARRY。
-  const work = Math.min(5, Math.floor((capacity - 50) / 350));
-  if (work < 1) return [];
-  const carry = Math.min(2, Math.floor((capacity - work * 350) / 50));
-  return [...Array.from({ length: work }, () => WORK), ...Array.from({ length: carry }, () => CARRY), ...Array.from({ length: work * 5 }, () => MOVE)];
+  return getWorkerBody(capacity);
 }
 
 function assignWestMines(memories: readonly CreepMemory[]) {
