@@ -11,7 +11,10 @@ export const WEST_HUB = { x: 25, y: 19 };
 export const WEST_CONTROLLER = { x: 14, y: 37 };
 export const WEST_CONTROLLER_BOX = { x: 17, y: 34 };
 export const WEST_CONTROLLER_DOCK = { x: 18, y: 33 };
-export const WEST_UPGRADE_STANDS = [WEST_CONTROLLER_BOX, { x: 16, y: 34 }, { x: 17, y: 35 }];
+export const WEST_UPGRADE_STANDS: readonly Coord[] = [
+  { x: 16, y: 34 },
+  { x: 17, y: 35 },
+];
 export const WEST_MINE_JOBS: readonly MineJob[] = ["mine-west", "mine-east"];
 
 export const WEST_MINES = {
@@ -175,6 +178,11 @@ const extensions: readonly Coord[] = [
   { x: 21, y: 25 },
 ];
 
+export const WEST_PRODUCTION_ROADS: readonly Coord[] = productionRoads;
+export const WEST_EXTENSIONS: readonly Coord[] = extensions;
+export const WEST_TOWER: Coord = { x: 23, y: 27 };
+export const WEST_STORAGE: Coord = { x: 22, y: 26 };
+
 export const WEST_ROAD_KEYS = new Set([...mineRoads, ...WEST_CONTROLLER_ROADS, ...productionRoads, ...WEST_ENTRANCE_ROADS].map(westTileKey));
 export const WEST_ENTRANCE_ROAD_KEYS = new Set(WEST_ENTRANCE_ROADS.map(westTileKey));
 
@@ -185,9 +193,14 @@ const phases = [
     ...projects("container", [WEST_HUB]),
     ...projects("spawn", [WEST_SPAWN]),
   ],
-  [...projects("extension", extensions.slice(0, 5)), ...projects("container", [WEST_CONTROLLER_BOX]), ...projects("road", WEST_CONTROLLER_ROADS)],
-  [...projects("tower", [{ x: 23, y: 27 }]), ...projects("extension", extensions.slice(5, 10)), ...projects("road", productionRoads)],
-  [...projects("extension", extensions.slice(10)), ...projects("storage", [{ x: 22, y: 26 }]), ...projects("road", WEST_ENTRANCE_ROADS)],
+  [
+    ...projects("extension", extensions.slice(0, 5)),
+    ...projects("container", [WEST_CONTROLLER_BOX]),
+    ...projects("road", productionRoads),
+    ...projects("road", WEST_CONTROLLER_ROADS),
+  ],
+  [...projects("tower", [WEST_TOWER]), ...projects("extension", extensions.slice(5, 10))],
+  [...projects("extension", extensions.slice(10)), ...projects("storage", [WEST_STORAGE]), ...projects("road", WEST_ENTRANCE_ROADS)],
 ];
 
 export function westProjectKey(type: string, point: Coord): string {

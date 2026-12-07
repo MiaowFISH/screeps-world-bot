@@ -364,8 +364,7 @@ export function runLogisticsSpawn(state: RoomState, westSupport?: WestDispatch):
   if (assignment.expansionBuilder) memory.expansionBuilder = true;
   if (assignment.westSupport) {
     memory.westSupport = assignment.westSupport.job;
-    if (assignment.westSupport.job === "worker" || assignment.westSupport.job === "miner" || assignment.westSupport.job === "mine-carrier")
-      memory.logisticsMine = assignment.westSupport.mine;
+    if (assignment.westSupport.job === "worker" || assignment.westSupport.job === "miner") memory.logisticsMine = assignment.westSupport.mine;
   }
   if (source) {
     memory.sourceId = source.id;

@@ -1,35 +1,22 @@
 import type { RoomState } from "../room/roomState.js";
 import type { WestExpansion } from "../room/westExpansion.js";
-import { WEST_ROOM, WEST_STAGING } from "../room/westLayout.js";
+import { WEST_HUB, WEST_ROOM, WEST_STAGING } from "../room/westLayout.js";
 import { moveCreepTo } from "../utils/path.js";
 import { runWestEntranceBuilder } from "./westEntranceBuilder.js";
 import { runWestEntranceCarrier } from "./westEntranceCarrier.js";
-import { returnWestSupportHome, travelWestSupport } from "./westTravel.js";
-import { runControllerKeeper, runWestBootstrapWorker, runWestWorker } from "./westWorkers.js";
+import { returnWestSupportHome, settleWestLanding, travelWestSupport } from "./westTravel.js";
+import { runWestBootstrapWorker, runWestWorker } from "./westWorkers.js";
+
+const WEST_HANDOFF_ROLES = new Set(["miner", "mine-carrier", "west-builder", "west-upgrader"]);
 
 export function runWestSupport(creep: Creep, home: RoomState, plan: WestExpansion | undefined): boolean {
   const role = creep.memory.westSupport;
   if (!role) return false;
   if (role === "controller-keeper") {
-    if (!plan) {
-      returnWestSupportHome(creep, home);
-      return true;
-    }
-    if (creep.room.name !== WEST_ROOM) {
-      travelWestSupport(creep, WEST_ROOM);
-      return true;
-    }
-    const localKeeper =
-      plan.state?.creeps.some(({ spawning, memory }) => !spawning && memory.westJob === "controller-keeper") ||
-      plan.state?.spawningMemories.some(({ westJob }) => westJob === "controller-keeper");
-    if (localKeeper) {
-      returnWestSupportHome(creep, home);
-      return true;
-    }
-    if (plan.state) runControllerKeeper(creep, plan.state);
+    returnWestSupportHome(creep, home);
     return true;
   }
-  if (role === "miner" || role === "mine-carrier") {
+  if (WEST_HANDOFF_ROLES.has(role)) {
     if (!plan?.state || !plan.miningReady) {
       returnWestSupportHome(creep, home);
       return true;
@@ -38,12 +25,17 @@ export function runWestSupport(creep: Creep, home: RoomState, plan: WestExpansio
       travelWestSupport(creep, WEST_ROOM);
       return true;
     }
+    if (settleWestLanding(creep)) return true;
     creep.memory.room = WEST_ROOM;
-    creep.memory.westJob = role;
+    if (role === "miner" || role === "mine-carrier") creep.memory.westJob = role;
+    else delete creep.memory.westJob;
+    if (role === "mine-carrier") delete creep.memory.logisticsMine;
     delete creep.memory.westSupport;
     delete creep.memory.sourceId;
     delete creep.memory.miningSpot;
-    runWestWorker(creep, plan.state);
+    delete creep.memory.builderStation;
+    if (role === "miner") runWestWorker(creep, plan.state);
+    else moveCreepTo(creep, new RoomPosition(WEST_HUB.x, WEST_HUB.y, WEST_ROOM), { range: 2 });
     return true;
   }
   if (role === "entrance-builder") {

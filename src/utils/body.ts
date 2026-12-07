@@ -71,6 +71,42 @@ export function getWestMinerBody(capacity: number): BodyPartConstant[] {
   return capacity >= WEST_MINER_BODY_ENERGY ? [...WEST_MINER_BODY] : [];
 }
 
+export const WEST_BUILDER_WORK = 5;
+export const WEST_BUILDER_CARRY = 2;
+export const WEST_BUILDER_MOVE = getRoadSwampMoveParts(WEST_BUILDER_WORK + WEST_BUILDER_CARRY);
+export const WEST_BUILDER_BODY: readonly BodyPartConstant[] = [
+  ...Array.from({ length: WEST_BUILDER_WORK }, () => WORK),
+  ...Array.from({ length: WEST_BUILDER_CARRY }, () => CARRY),
+  ...Array.from({ length: WEST_BUILDER_MOVE }, () => MOVE),
+];
+export const WEST_BUILDER_BODY_ENERGY = getBodyCost(WEST_BUILDER_BODY);
+
+/** 固定 5WORK Builder（5W2C4M，800 能量）：2 CARRY 缓冲 4 tick 施工，道路满速。 */
+export function getWestBuilderBody(capacity: number): BodyPartConstant[] {
+  return capacity >= WEST_BUILDER_BODY_ENERGY ? [...WEST_BUILDER_BODY] : [];
+}
+
+export const WEST_UPGRADER_BODY: readonly BodyPartConstant[] = [...WEST_MINER_BODY];
+export const WEST_UPGRADER_BODY_ENERGY = WEST_MINER_BODY_ENERGY;
+
+/** 固定 5WORK Upgrader（5W1C3M，700 能量）：站控制器箱旁持续升级，道路满速。 */
+export function getWestUpgraderBody(capacity: number): BodyPartConstant[] {
+  return capacity >= WEST_UPGRADER_BODY_ENERGY ? [...WEST_UPGRADER_BODY] : [];
+}
+
+export const WEST_MINE_CARRIER_CARRY = 14;
+export const WEST_MINE_CARRIER_MOVE = 7;
+export const WEST_MINE_CARRIER_BODY: readonly BodyPartConstant[] = [
+  ...Array.from({ length: WEST_MINE_CARRIER_CARRY }, () => CARRY),
+  ...Array.from({ length: WEST_MINE_CARRIER_MOVE }, () => MOVE),
+];
+export const WEST_MINE_CARRIER_ENERGY = getBodyCost(WEST_MINE_CARRIER_BODY);
+
+/** 单车双矿 Carrier（14C7M，1050 能量，载重 700）：单循环吃满双矿 20/tick 产能。 */
+export function getWestMineCarrierBody(capacity: number): BodyPartConstant[] {
+  return capacity >= WEST_MINE_CARRIER_ENERGY ? [...WEST_MINE_CARRIER_BODY] : getCarrierBody(WEST_MINE_CARRIER_CARRY, WEST_MINE_CARRIER_MOVE, capacity);
+}
+
 export function getCarrierBody(carry: number, move: number, energy: number): BodyPartConstant[] {
   const parts = Math.min(carry + move, Math.floor(energy / 50));
   if (parts < 2) return [];

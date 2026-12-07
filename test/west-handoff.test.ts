@@ -33,18 +33,33 @@ function westState(source: ReturnType<typeof mineSource>, box: ReturnType<typeof
     west: {
       mines: { "mine-west": { source, box } },
       hub: { pos: WEST_HUB },
+      buildSites: [],
+      builderTargetCount: 0,
+      builderStations: [],
       upgraders: [],
       keepers: [],
       builders: [],
+      mineCarriers: [],
+      hubCarriers: [],
+      builderCarriers: [],
+      controllerCarriers: [],
     },
   } as unknown as RoomState;
 }
 
 describe("west mining handoff", () => {
-  it("dispatches the fixed miner as Harvester with 5W1C3M", () => {
+  it("dispatches fixed 5WORK roles and high-capacity single mine-carrier", () => {
     expect(WEST_SUPPORT_ROLES.miner).toBe(CreepRole.HARVESTER);
+    expect(WEST_SUPPORT_ROLES["mine-carrier"]).toBe(CreepRole.CARRIER);
+    expect(WEST_SUPPORT_ROLES["west-builder"]).toBe(CreepRole.BUILDER);
+    expect(WEST_SUPPORT_ROLES["west-upgrader"]).toBe(CreepRole.UPGRADER);
     expect(westSupportBody("miner", 1300)).toEqual(["work", "work", "work", "work", "work", "carry", "move", "move", "move"]);
     expect(westSupportBody("miner", 699)).toEqual([]);
+    expect(westSupportBody("west-builder", 1300)).toEqual(["work", "work", "work", "work", "work", "carry", "carry", "move", "move", "move", "move"]);
+    expect(westSupportBody("west-builder", 799)).toEqual([]);
+    expect(westSupportBody("west-upgrader", 1300)).toEqual(["work", "work", "work", "work", "work", "carry", "move", "move", "move"]);
+    expect(westSupportBody("mine-carrier", 1300).filter((part) => part === CARRY)).toHaveLength(14);
+    expect(westSupportBody("mine-carrier", 1300).filter((part) => part === MOVE)).toHaveLength(7);
   });
 
   it("keeps the old Worker mining after traffic handoff instead of sending it home", () => {

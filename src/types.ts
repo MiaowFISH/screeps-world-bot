@@ -2,12 +2,13 @@ import type { LogisticsJob, MineJob } from "./room/logisticsLayout.js";
 
 export type WestDispatch =
   | { job: "scout" | "claimer" }
-  | { job: "worker" | "miner" | "mine-carrier"; mine: MineJob }
+  | { job: "worker" | "miner"; mine: MineJob }
+  | { job: "mine-carrier" }
+  | { job: "west-builder" | "west-upgrader" }
   | { job: "entrance-builder" }
-  | { job: "entrance-carrier" }
-  | { job: "controller-keeper" };
-export type WestSupport = WestDispatch["job"] | "carrier" | "builder";
-export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "controller-carrier" | "controller-keeper";
+  | { job: "entrance-carrier" };
+export type WestSupport = WestDispatch["job"] | "carrier" | "builder" | "controller-keeper";
+export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "builder-carrier" | "controller-carrier" | "controller-keeper";
 
 declare global {
   /** 单房间配置；缺省视为启用。 */

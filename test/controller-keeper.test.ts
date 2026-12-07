@@ -1,93 +1,90 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { runControllerKeeper } from "../src/role/westWorkers";
 import type { RoomState } from "../src/room/roomState";
-import { WEST_CONTROLLER, WEST_KEEPER_HARVEST, WEST_KEEPER_UPGRADE, WEST_MINES } from "../src/room/westLayout";
+import { WEST_HUB, WEST_KEEPER_HARVEST, WEST_MINES } from "../src/room/westLayout";
 import { CreepRole } from "../src/types";
 
-function makeSource(energy = 3000) {
-  return { id: "east-source", pos: { ...WEST_MINES["mine-east"].source }, energy };
-}
-
-function makeController(ticksToDowngrade: number, level = 1) {
-  return { id: "controller", my: true, level, ticksToDowngrade, pos: { ...WEST_CONTROLLER } };
+function makeHub(energy = 1000) {
+  return {
+    id: "hub",
+    structureType: STRUCTURE_CONTAINER,
+    pos: { ...WEST_HUB },
+    store: {
+      [RESOURCE_ENERGY]: energy,
+      getFreeCapacity: () => 2000 - energy,
+    },
+  };
 }
 
 function makeCreep(x: number, y: number, energy: number) {
   return {
+    room: {
+      name: "E27S57",
+      find: () => [],
+      getTerrain: () => ({ get: () => 0 }),
+    },
     memory: { role: CreepRole.KEEPER, westJob: "controller-keeper", room: "E27S57" } as CreepMemory,
-    pos: { x, y, inRangeTo: vi.fn<() => boolean>(() => true) },
+    pos: { x, y, inRangeTo: vi.fn<() => boolean>(() => true), isNearTo: vi.fn<() => boolean>(() => true) },
     store: {
       [RESOURCE_ENERGY]: energy,
       getFreeCapacity: () => 100 - energy,
     },
     harvest: vi.fn<() => number>(() => OK),
     upgradeController: vi.fn<() => number>(() => OK),
+    transfer: vi.fn<() => number>(() => OK),
+    move: vi.fn<() => number>(() => OK),
+    moveTo: vi.fn<() => number>(() => OK),
   };
 }
 
-function makeState(controller: ReturnType<typeof makeController>, source = makeSource(), upgrader = false): RoomState {
-  const upgradeCreep = { spawning: false, pos: { x: 0, y: 0 }, memory: { role: CreepRole.UPGRADER } };
+function makeState(hub = makeHub()): RoomState {
+  const source = { id: "east-source", pos: { ...WEST_MINES["mine-east"].source }, energy: 3000 };
   return {
-    room: { name: "E27S57", controller },
+    room: { name: "E27S57", controller: { id: "controller", my: true, level: 2, ticksToDowngrade: 5000 } },
     sources: [source],
-    creeps: upgrader ? [upgradeCreep] : [],
+    creeps: [],
     spawningMemories: [],
     west: {
       mines: { "mine-east": { source } },
-      upgraders: upgrader ? [upgradeCreep] : [],
+      hub,
+      buildSites: [],
+      builderTargetCount: 0,
+      builderStations: [],
+      upgraders: [],
       keepers: [],
       builders: [],
+      mineCarriers: [],
+      hubCarriers: [],
+      builderCarriers: [],
+      controllerCarriers: [],
     },
   } as unknown as RoomState;
 }
 
-describe("runControllerKeeper", () => {
-  it("waits empty at the mine before the timer reaches half", () => {
-    const controller = makeController(15_000);
-    const creep = makeCreep(WEST_KEEPER_HARVEST.x, WEST_KEEPER_HARVEST.y, 0);
+describe("runControllerKeeper (retired)", () => {
+  beforeEach(() => {
+    Object.assign(globalThis, { Game: { time: 1000 } });
+  });
 
-    runControllerKeeper(creep as unknown as Creep, makeState(controller));
+  it("unloads remaining energy into hub instead of upgrading or harvesting", () => {
+    const hub = makeHub(1000);
+    const creep = makeCreep(WEST_HUB.x - 1, WEST_HUB.y, 100);
 
+    runControllerKeeper(creep as unknown as Creep, makeState(hub));
+
+    expect(creep.transfer).toHaveBeenCalledWith(hub, RESOURCE_ENERGY);
     expect(creep.harvest).not.toHaveBeenCalled();
     expect(creep.upgradeController).not.toHaveBeenCalled();
   });
 
-  it("harvests at the east mine once the timer reaches half", () => {
-    const controller = makeController(10_000);
-    const source = makeSource();
+  it("parks off-road once empty and never harvests or upgrades", () => {
     const creep = makeCreep(WEST_KEEPER_HARVEST.x, WEST_KEEPER_HARVEST.y, 0);
 
-    runControllerKeeper(creep as unknown as Creep, makeState(controller, source));
+    runControllerKeeper(creep as unknown as Creep, makeState());
 
-    expect(creep.harvest).toHaveBeenCalledWith(source);
+    expect(creep.harvest).not.toHaveBeenCalled();
     expect(creep.upgradeController).not.toHaveBeenCalled();
-  });
-
-  it("upgrades from the dedicated range-3 stand while the timer is below cap", () => {
-    const controller = makeController(10_000);
-    const creep = makeCreep(WEST_KEEPER_UPGRADE.x, WEST_KEEPER_UPGRADE.y, 100);
-
-    runControllerKeeper(creep as unknown as Creep, makeState(controller));
-
-    expect(creep.upgradeController).toHaveBeenCalledWith(controller);
-  });
-
-  it("stops upgrading exactly at the downgrade cap", () => {
-    const controller = makeController(20_000);
-    const creep = makeCreep(WEST_KEEPER_UPGRADE.x, WEST_KEEPER_UPGRADE.y, 100);
-
-    runControllerKeeper(creep as unknown as Creep, makeState(controller));
-
-    expect(creep.upgradeController).not.toHaveBeenCalled();
-  });
-
-  it("yields to an online upgrader", () => {
-    const controller = makeController(10_000);
-    const creep = makeCreep(WEST_KEEPER_HARVEST.x, WEST_KEEPER_HARVEST.y, 100);
-
-    runControllerKeeper(creep as unknown as Creep, makeState(controller, makeSource(), true));
-
-    expect(creep.upgradeController).not.toHaveBeenCalled();
+    expect(creep.transfer).not.toHaveBeenCalled();
   });
 });

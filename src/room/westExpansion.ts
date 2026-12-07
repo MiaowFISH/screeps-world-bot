@@ -1,15 +1,31 @@
 import { CreepRole, type WestDispatch } from "../types.js";
-import { getCarrierBody, getControllerKeeperBody, getWestMinerBody, getWorkerBody } from "../utils/body.js";
+import {
+  getWestBuilderBody,
+  getWestMineCarrierBody,
+  getWestMinerBody,
+  getWestUpgraderBody,
+  getWorkerBody,
+  WEST_BUILDER_BODY_ENERGY,
+  WEST_BUILDER_WORK,
+  WEST_MINE_CARRIER_ENERGY,
+  WEST_MINER_WORK,
+  WEST_UPGRADER_BODY_ENERGY,
+} from "../utils/body.js";
 import { isRoomEnabled } from "./config.js";
-import { needsControllerMaintenance } from "./controllerMaintenance.js";
 import { expansionRoadActive } from "./expansionRoad.js";
 import { collectCountedMemories, type RoomState } from "./roomState.js";
+import { WEST_MINE_CARRIER_MIN_CARRY } from "./westEconomy.js";
 import { getWestEntranceBuilderBody, getWestEntranceCarrierBody, nextWestEntranceDispatch, westEntranceProgress } from "./westEntrance.js";
 import { westEntranceLaneIndex } from "./westEntranceQueue.js";
 import { selectWestEntranceCarrier } from "./westEntranceSupply.js";
-import { WEST_HOME, WEST_MINE_JOBS, WEST_ROOM } from "./westLayout.js";
+import { WEST_HOME, WEST_MINE_JOBS, WEST_ROOM, WEST_UPGRADE_STANDS } from "./westLayout.js";
 import { westMiningReady } from "./westMining.js";
 import { collectWestSupportWork, WEST_SUPPORT_ROADS, type WestRoadWork } from "./westRoads.js";
+
+/** 跨房派遣预产提前量：覆盖母房孵化 + 沿通道走进西房的路程。 */
+const WEST_MINER_LEAD = 110;
+const WEST_CARRIER_LEAD = 110;
+const WEST_UPGRADER_LEAD = 100;
 
 export interface WestExpansion {
   state?: RoomState;
@@ -29,10 +45,11 @@ export const WEST_SUPPORT_ROLES: Readonly<Record<WestDispatch["job"], CreepRole>
   claimer: CreepRole.CLAIMER,
   worker: CreepRole.WORKER,
   miner: CreepRole.HARVESTER,
+  "mine-carrier": CreepRole.CARRIER,
+  "west-builder": CreepRole.BUILDER,
+  "west-upgrader": CreepRole.UPGRADER,
   "entrance-builder": CreepRole.BUILDER,
   "entrance-carrier": CreepRole.CARRIER,
-  "mine-carrier": CreepRole.CARRIER,
-  "controller-keeper": CreepRole.KEEPER,
 };
 
 export function westSupportBody(role: WestDispatch["job"], capacity: number): BodyPartConstant[] {
@@ -40,9 +57,10 @@ export function westSupportBody(role: WestDispatch["job"], capacity: number): Bo
   if (role === "claimer") return [CLAIM, MOVE, MOVE, MOVE];
   if (role === "entrance-builder") return getWestEntranceBuilderBody(capacity);
   if (role === "entrance-carrier") return getWestEntranceCarrierBody(capacity);
-  if (role === "controller-keeper") return getControllerKeeperBody(capacity);
   if (role === "miner") return getWestMinerBody(capacity);
-  if (role === "mine-carrier") return getCarrierBody(6, 3, capacity);
+  if (role === "mine-carrier") return getWestMineCarrierBody(capacity);
+  if (role === "west-builder") return getWestBuilderBody(capacity);
+  if (role === "west-upgrader") return getWestUpgraderBody(capacity);
   return getWorkerBody(capacity);
 }
 
@@ -89,24 +107,16 @@ export function collectWestExpansion(states: readonly RoomState[]): WestExpansio
   const plan: WestExpansion = { state, open, handedOff, miningReady, entranceActive: false };
   const memories = collectCountedMemories(home.creeps, home.spawningMemories);
   const mines = assignWestMines(memories);
-  const localSpawnActive = state?.spawns.some((spawn) => spawn.isActive()) ?? false;
-  const keeperActive =
-    memories.some(({ westSupport }) => westSupport === "controller-keeper") ||
-    (state?.creeps.some(({ spawning, memory }) => !spawning && memory.westJob === "controller-keeper") ?? false) ||
-    (state?.spawningMemories.some(({ westJob }) => westJob === "controller-keeper") ?? false);
-  const upgraderActive = (state?.west?.upgraders.length ?? 0) > 0 || (state?.spawningMemories.some(({ role }) => role === CreepRole.UPGRADER) ?? false);
-  const downgradeCap = controller ? (CONTROLLER_DOWNGRADE[controller.level] ?? 0) : 0;
-  if (
-    safe &&
-    state &&
-    controller?.my &&
-    !localSpawnActive &&
-    !keeperActive &&
-    !upgraderActive &&
-    needsControllerMaintenance(controller.ticksToDowngrade, downgradeCap)
-  ) {
-    plan.next = { job: "controller-keeper" };
+
+  if (state?.west) {
+    state.west.inboundMineCarriers = memories.filter(({ westSupport }) => westSupport === "mine-carrier").length;
+    state.west.inboundBuilders = memories.filter(({ westSupport }) => westSupport === "west-builder").length;
+    state.west.inboundUpgraders = memories.filter(({ westSupport }) => westSupport === "west-upgrader").length;
   }
+
+  const westController = state?.room.controller;
+  plan.roadWork = state && collectWestSupportWork(state);
+  plan.entranceActive = safe && routeReady && !!plan.roadWork && westController?.my === true;
 
   if (open && !plan.next) {
     if (!controller) {
@@ -120,31 +130,56 @@ export function collectWestExpansion(states: readonly RoomState[]): WestExpansio
     }
   }
 
-  if (miningReady && state && !plan.next) {
-    const fixedMemory = [...memories, ...state.creeps.filter(({ spawning }) => !spawning).map(({ memory }) => memory), ...state.spawningMemories];
-    const hasFixedJob = (job: "miner" | "mine-carrier", mine: (typeof WEST_MINE_JOBS)[number]) =>
-      fixedMemory.some((memory) => (memory.westSupport === job || memory.westJob === job) && memory.logisticsMine === mine);
+  if (safe && routeReady && miningReady && state && !plan.next) {
+    const liveWest = state.creeps.filter(({ spawning }) => !spawning);
+    const westCap = state.room.energyCapacityAvailable;
     const hasLegacyWorker = (mine: (typeof WEST_MINE_JOBS)[number]) =>
-      fixedMemory.some((memory) => memory.westSupport === "worker" && memory.logisticsMine === mine);
+      memories.some((memory) => memory.westSupport === "worker" && memory.logisticsMine === mine);
+    const hasActiveMiner = (mine: (typeof WEST_MINE_JOBS)[number]) =>
+      memories.some((memory) => memory.westSupport === "miner" && memory.logisticsMine === mine) ||
+      liveWest.some(({ memory, ticksToLive }) => memory.westJob === "miner" && memory.logisticsMine === mine && (ticksToLive ?? Infinity) > WEST_MINER_LEAD) ||
+      state.spawningMemories.some((memory) => memory.westJob === "miner" && memory.logisticsMine === mine);
+
     for (const mine of WEST_MINE_JOBS) {
-      if (!hasLegacyWorker(mine) && !hasFixedJob("miner", mine)) {
+      if (!hasLegacyWorker(mine) && !hasActiveMiner(mine)) {
         plan.next = { job: "miner", mine };
         break;
       }
     }
-    if (!plan.next) {
-      for (const mine of WEST_MINE_JOBS) {
-        if (!hasFixedJob("mine-carrier", mine)) {
-          plan.next = { job: "mine-carrier", mine };
-          break;
-        }
+
+    if (!plan.next && westCap < WEST_MINE_CARRIER_ENERGY) {
+      const hasInboundCarrier = memories.some((memory) => memory.westSupport === "mine-carrier");
+      const hasLocalCarrier =
+        liveWest.some(
+          (creep) =>
+            creep.memory.westJob === "mine-carrier" &&
+            creep.getActiveBodyparts(CARRY) >= WEST_MINE_CARRIER_MIN_CARRY &&
+            (creep.ticksToLive ?? Infinity) > WEST_CARRIER_LEAD,
+        ) || state.spawningMemories.some((memory) => memory.westJob === "mine-carrier");
+      if (!hasInboundCarrier && !hasLocalCarrier) plan.next = { job: "mine-carrier" };
+    }
+
+    const economy = state.west;
+    if (!plan.next && !plan.entranceActive && economy) {
+      if (westCap < WEST_BUILDER_BODY_ENERGY && economy.builderTargetCount > 0) {
+        const builders =
+          (economy.inboundBuilders ?? 0) +
+          economy.builders.filter((creep) => creep.getActiveBodyparts(WORK) >= WEST_BUILDER_WORK).length +
+          state.spawningMemories.filter(({ role }) => role === CreepRole.BUILDER).length;
+        if (builders < economy.builderTargetCount) plan.next = { job: "west-builder" };
+      }
+
+      if (!plan.next && westCap < WEST_UPGRADER_BODY_ENERGY && economy.controllerBox) {
+        const upgraders =
+          (economy.inboundUpgraders ?? 0) +
+          economy.upgraders.filter((creep) => creep.getActiveBodyparts(WORK) >= WEST_MINER_WORK && (creep.ticksToLive ?? Infinity) > WEST_UPGRADER_LEAD)
+            .length +
+          state.spawningMemories.filter(({ role }) => role === CreepRole.UPGRADER).length;
+        if (upgraders < WEST_UPGRADE_STANDS.length) plan.next = { job: "west-upgrader" };
       }
     }
   }
 
-  const westController = state?.room.controller;
-  plan.roadWork = state && collectWestSupportWork(state);
-  plan.entranceActive = safe && routeReady && !!plan.roadWork && westController?.my === true;
   if (plan.entranceActive) {
     if (!state!.room.memory.westEntrance) state!.room.memory.westEntrance = true;
     plan.entranceBuilder = home.creeps.find((creep) => !creep.spawning && creep.memory.westSupport === "entrance-builder");
