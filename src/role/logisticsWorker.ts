@@ -139,7 +139,7 @@ export function runLogisticsWorker(creep: Creep, state: RoomState): boolean {
     delete creep.memory.controllerLoading;
     delete creep.memory.controllerDeliveryAt;
     const feeder = logistics.workers.get("builder-carrier")?.[0] ?? logistics.workers.get("controller-carrier")?.[0];
-    if (!logistics.migrating) retireCarrier(creep, state, logistics);
+    if (!logistics.migrating && !logistics.dedicatedBuilderSupply) retireCarrier(creep, state, logistics);
     else if (feeder === creep) {
       if (job !== "controller-carrier" || !unloadMinerals(creep, state, logistics)) runBuilderCarrier(creep, logistics);
     } else parkCreepOffRoad(creep, RCL4_ROAD_KEYS);

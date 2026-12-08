@@ -26,6 +26,8 @@ export function withdrawBuilderEnergy(creep: Creep, depot: StructureContainer | 
 }
 
 function findBuilderDelivery(creep: Creep, logistics: LogisticsState, keepFeeding = false, allowStocked = false): Creep | undefined {
+  const { dedicatedBuilderSupply } = logistics;
+  if (dedicatedBuilderSupply && creep.memory.logisticsJob !== "builder-carrier") return;
   let target: Creep | undefined;
   let best = Infinity;
   for (const { builder, pos, depots, site } of logistics.builderStations ?? []) {
@@ -35,7 +37,7 @@ function findBuilderDelivery(creep: Creep, logistics: LogisticsState, keepFeedin
     if (!workCost || builder.store.getCapacity(RESOURCE_ENERGY) === 0) continue;
     const energy = builder.store[RESOURCE_ENERGY];
     if (energy > workCost && !(keepFeeding && site && creep.pos.isNearTo(builder))) continue;
-    if (!allowStocked && depots.some((depot) => builderDepotStock(depot, logistics) > 0)) continue;
+    if (!allowStocked && !dedicatedBuilderSupply && depots.some((depot) => builderDepotStock(depot, logistics) > 0)) continue;
     // 优先补即将缺能的工位，同距离时优先空载的 Builder。
     const score = 2 * creep.pos.getRangeTo(builder) + Number(energy > 0) + (energy > workCost ? 100 : 0);
     if (score < best) {

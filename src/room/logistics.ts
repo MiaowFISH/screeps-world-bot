@@ -24,6 +24,7 @@ export { BUILDER_WORK_RANGE } from "./builderStations.js";
 export const MIGRATION_CONTROLLER_ENERGY = 50;
 const MIGRATION_DOWNGRADE_BUFFER = 2000;
 const RECOVERY_CARRIER_MIN_DROP = 2400;
+const BUILDER_CARRIER_LEAD = 45;
 export const TOWER_CARRIER_STOP_REPAIR_ENERGY = 1000;
 export const TOWER_CARRIER_HUB_RESERVE = 600;
 const TOWER_CARRIER_START_REPAIR_ENERGY = 2000;
@@ -56,6 +57,7 @@ export interface LogisticsState {
   builderSites: ConstructionSite[];
   builderLimit?: number;
   builderStations?: BuilderStation[];
+  dedicatedBuilderSupply?: boolean;
   builderSupplyClaims?: Set<string>;
   builderDepotWithdrawals?: Map<string, number>;
   builderRepair?: AnyStructure;
@@ -160,6 +162,26 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     rcl4Action && (migrating || !controllerSite)
       ? planBuilderStations(state, { builders, builderLimit, builderSites, builderRepair, layout, longLoad, migrating, recoveryDrop, hub, northBox, storage })
       : undefined;
+  const dedicatedBuilderSupply = controller.level >= 5 && !migrating && !!(hub || storage) && !!builderStations?.some(({ site }) => site);
+  if (dedicatedBuilderSupply && needsWorker({ workers, pending }, "builder-carrier", BUILDER_CARRIER_LEAD)) {
+    const spare = state.creeps.find(
+      (creep) =>
+        !creep.spawning &&
+        creep.room.name === state.room.name &&
+        creep.memory.role === CreepRole.CARRIER &&
+        !creep.memory.logisticsJob &&
+        !creep.memory.westSupport &&
+        !creep.memory.westJob &&
+        (creep.ticksToLive ?? 0) > BUILDER_CARRIER_LEAD &&
+        creep.getActiveBodyparts(CARRY) > 0 &&
+        creep.getActiveBodyparts(MOVE) > 0,
+    );
+    if (spare) {
+      spare.memory.logisticsJob = "builder-carrier";
+      delete spare.memory.stuck;
+      workers.set("builder-carrier", [...(workers.get("builder-carrier") ?? []), spare]);
+    }
+  }
   return {
     layout,
     longLoad,
@@ -181,6 +203,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     builderSites,
     builderLimit,
     builderStations,
+    dedicatedBuilderSupply,
     builderSupplyClaims: builderStations?.length ? new Set() : undefined,
     builderDepotWithdrawals: builderStations?.length ? new Map() : undefined,
     builderRepair,
@@ -224,7 +247,7 @@ interface Assignment {
   emergency?: boolean;
 }
 
-function needsWorker(logistics: LogisticsState, job: LogisticsJob, lead: number): boolean {
+function needsWorker(logistics: Pick<LogisticsState, "workers" | "pending">, job: LogisticsJob, lead: number): boolean {
   if (logistics.pending.has(job)) return false;
   const workers = logistics.workers.get(job) ?? [];
   return workers.length === 0 || (workers.length === 1 && (workers[0].ticksToLive ?? Infinity) <= lead);
@@ -282,7 +305,7 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
       workPlanned &&
       !logistics.workers.has("recovery-carrier") &&
       !logistics.pending.has("recovery-carrier") &&
-      needsWorker(logistics, "builder-carrier", 45) &&
+      needsWorker(logistics, "builder-carrier", BUILDER_CARRIER_LEAD) &&
       needsWorker(logistics, "controller-carrier", 45)
     ) {
       return { role: CreepRole.CARRIER, job: "builder-carrier" };
@@ -302,6 +325,9 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   }
   const needsBuild = logistics.builderSites.length > 0 || logistics.builderRepair !== undefined;
   if (needsBuild && logistics.builders.length === 0 && !pendingBuilder) return { role: CreepRole.BUILDER };
+  if (logistics.dedicatedBuilderSupply && needsWorker(logistics, "builder-carrier", BUILDER_CARRIER_LEAD)) {
+    return { role: CreepRole.CARRIER, job: "builder-carrier" };
+  }
   const { towerSupply, hub } = logistics;
   if (
     towerSupply &&
