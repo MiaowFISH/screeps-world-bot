@@ -74,7 +74,7 @@ export function decayRepairEnergy(tower: StructureTower, damaged: readonly AnySt
 }
 
 /**
- * 分层选择维修目标，wall/rampart 不再饿死道路/容器/extension：
+ * 先保住下一次衰减就会消失的 Rampart，再按两级顺序维修：
  * 1. Tier 1：非墙/rampart 的受损结构，取 hits / hitsMax 最低者；
  * 2. Tier 2：只有 Tier 1 没有目标、tower 能量不低于防御门槛且 hits < 上限时才选 wall/rampart。
  */
@@ -88,10 +88,15 @@ export function pickRepairTarget<T extends RepairTargetLike>(structures: readonl
   let bestRatio = Infinity;
   let bestDefense: T | undefined;
   let bestDefenseRatio = Infinity;
+  let criticalRampart: T | undefined;
 
   for (const structure of structures) {
     if (structure.hits >= structure.hitsMax) continue;
     const ratio = structure.hits / structure.hitsMax;
+    if (structure.structureType === "rampart" && structure.hits <= RAMPART_DECAY_AMOUNT && energy >= TOWER_REPAIR_MIN_ENERGY) {
+      if (!criticalRampart || structure.hits < criticalRampart.hits) criticalRampart = structure;
+      continue;
+    }
     if (isDefenseStructure(structure.structureType)) {
       if (!canRepairDefense || structure.hits >= defenseCap) continue;
       if (ratio < bestDefenseRatio) {
@@ -106,7 +111,7 @@ export function pickRepairTarget<T extends RepairTargetLike>(structures: readonl
     }
   }
 
-  return best ?? bestDefense;
+  return criticalRampart ?? best ?? bestDefense;
 }
 
 /**

@@ -23,6 +23,7 @@ const roomTicks = Object.fromEntries(
     source: "sources",
     road: "roads",
     container: "containers",
+    rampart: "ramparts",
     energy: "energy",
     tombstone: "tombstones",
   }).map(([type, path]) => [type, serverRequire(`@screeps/engine/dist/processor/intents/${path}/tick`)]),
@@ -32,8 +33,8 @@ const code = fs.readFileSync(process.argv[2], "utf8");
 const room = "E28S57";
 const userId = "logistics-scenario";
 const user = { _id: userId, username: userId, cpu: 100 };
-// live-migration 输入迁移前的时间、房间对象、地形以及房间和 creep 的 Memory。
-const liveRoom = process.argv[3] === "live-migration" ? JSON.parse(fs.readFileSync(process.argv[4], "utf8")) : undefined;
+const tileKey = ({ x, y }) => `${x},${y}`;
+const liveRoom = ["live-migration", "live-rcl5"].includes(process.argv[3]) ? JSON.parse(fs.readFileSync(process.argv[4], "utf8")) : undefined;
 const terrain = liveRoom?.terrain ?? "0".repeat(2500);
 const terrainBuffer = new SharedArrayBuffer(2500);
 new Uint8Array(terrainBuffer).set(Uint8Array.from(terrain, Number));
@@ -152,6 +153,8 @@ async function run(roomObjects, memory, ticks, inspect, roomMemory = {}, startTi
       gameTime: time,
       bulk: changes,
       bulkUsers: bulk("users"),
+      roomInfo: { _id: room },
+      users: { [userId]: user },
       flags: [],
       stats,
       eventLog,
@@ -704,6 +707,82 @@ async function checkLiveMigration() {
   assert.ok(retiredAt !== undefined, "布局完工后须收回额外 Builder 和供料 Carrier");
 }
 
+async function checkLiveRcl5() {
+  const plan = JSON.parse(fs.readFileSync(process.argv[5], "utf8")).buildings;
+  const owner = liveRoom.objects.find(({ type }) => type === "spawn").user;
+  const objects = Object.fromEntries(
+    liveRoom.objects.map((object) => [
+      object.type === "controller" ? "controller" : object._id,
+      { ...object, user: object.user === owner ? userId : object.user },
+    ]),
+  );
+  const westGate = { x: 18, y: 24 };
+  const oldCrossing = { x: 20, y: 24 };
+  const oldTower = { x: 25, y: 22 };
+  const southTower = { x: 29, y: 30 };
+  const gateWall = Object.values(objects).find((object) => object.type === "constructedWall" && tileKey(object) === tileKey(westGate));
+  assert.ok(gateWall, "snapshot must contain the west gate wall");
+  assert.equal(objects.controller.level, 5);
+  const insideRoads = plan.road.filter((point) => tileKey(point) !== tileKey(westGate));
+  const insideRamparts = plan.rampart.filter((point) => tileKey(point) !== tileKey(westGate));
+  const lastStage = {};
+  let completedAt;
+  let towerRefilled = false;
+  let gatesReadySince;
+  await run(
+    objects,
+    liveRoom.memory,
+    12000,
+    (tick, intents, memory) => {
+      const byType = new Map();
+      for (const object of Object.values(objects)) byType.set(`${object.type}:${tileKey(object)}`, object);
+      const built = (type, point) => byType.get(`${type}:${tileKey(point)}`);
+      const ready = (type, points) => points.every((point) => built(type, point));
+      assert.ok(memory.rooms[room].rcl4LayoutComplete, "RCL5 building keeps the mature logistics mode");
+      assert.ok(built("road", oldCrossing), "the older crossing stays open during construction");
+      assert.ok(built("tower", plan.tower[0]), "one existing tower stays online throughout construction");
+      for (const actions of Object.values(intents)) {
+        assert.equal(actions.suicide, undefined);
+        assert.equal(actions.recycleCreep, undefined);
+      }
+      const roadCount = insideRoads.filter((point) => built("road", point)).length;
+      const extensionCount = plan.extension.filter((point) => built("extension", point)).length;
+      const towerCount = plan.tower.filter((point) => built("tower", point)).length;
+      const rampartCount = plan.rampart.filter((point) => built("rampart", point)).length;
+      if (extensionCount > 20) assert.equal(roadCount, insideRoads.length, "interior roads finish before new extensions");
+      if (!built("tower", oldTower)) {
+        assert.equal(extensionCount, plan.extension.length, "tower relocation follows extension construction");
+        lastStage.oldTowerRetiredAt ??= tick;
+      }
+      const tower = built("tower", southTower);
+      if (tower?.store.energy > 0) towerRefilled = true;
+      if (lastStage.gateClearedAt === undefined) {
+        assert.ok(objects[gateWall._id]);
+        assert.equal(built("road", westGate), undefined);
+        if (ready("rampart", insideRamparts)) {
+          lastStage.gateClearedAt = tick;
+          delete objects[gateWall._id];
+        }
+      }
+      if (tick % 1000 === 0) console.log(JSON.stringify({ tick, roadCount, extensionCount, towerCount, rampartCount, towerRefilled }));
+      const gatesReady = plan.rampart.every((point) => built("rampart", point)?.hits > 300);
+      if (gatesReady) gatesReadySince ??= tick;
+      else gatesReadySince = undefined;
+      if (roadCount === insideRoads.length && built("road", westGate) && gatesReadySince !== undefined && tick >= gatesReadySince + 100 && towerRefilled) {
+        assert.equal(extensionCount, plan.extension.length);
+        assert.equal(towerCount, plan.tower.length);
+        assert.equal(built("road", { x: 30, y: 37 }), undefined);
+        completedAt = tick;
+        return true;
+      }
+    },
+    liveRoom.roomMemory ?? {},
+    liveRoom.time,
+  );
+  console.log(JSON.stringify({ ...lastStage, completedAt, towerRefilled }));
+  assert.ok(completedAt !== undefined, "RCL5 roads, extensions, towers and maintained ramparts must finish");
+}
+
 async function checkCarrierSupport() {
   const objects = rcl4SupplyFixture(400, 800);
   objects.long = creep("long", 26, 32, longBody, 0);
@@ -845,6 +924,7 @@ async function main() {
     console.log("stationary-builder: one MOVE, container refill and repeat carrier delivery verified");
   }
   if (scenario === "live-migration") await checkLiveMigration();
+  if (scenario === "live-rcl5") await checkLiveRcl5();
 }
 
 main();

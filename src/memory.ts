@@ -1,9 +1,10 @@
 /** 当前 Memory 结构版本；没有 version 字段的旧 Memory 视为 0。 */
-export const CURRENT_MEMORY_VERSION = 2;
+export const CURRENT_MEMORY_VERSION = 3;
 
 /**
  * 版本号 -> 从上一版升级到该版本的迁移。
  * 2：删除自动拆墙遗留的 rooms[room].dismantle（该功能已整体移除）。
+ * 3：西房自治，清除跨房增援状态。
  */
 const migrations: Record<number, (memory: Memory) => void> = {
   1: (memory) => {
@@ -14,6 +15,31 @@ const migrations: Record<number, (memory: Memory) => void> = {
       // 旧版本写入的字段已从 RoomMemory 类型删除；迁移时按遗留形状清理。
       const legacyRoom: RoomMemory & { dismantle?: unknown } = roomMemory;
       delete legacyRoom.dismantle;
+    }
+  },
+  3: (memory) => {
+    for (const room of Object.values(memory.rooms ?? {})) {
+      const legacy: RoomMemory & {
+        expansionRoad?: unknown;
+        westExpansion?: unknown;
+        westEntrance?: unknown;
+        westEntranceSupply?: unknown;
+        westLocalSupply?: unknown;
+      } = room;
+      delete legacy.expansionRoad;
+      delete legacy.westExpansion;
+      delete legacy.westEntrance;
+      delete legacy.westEntranceSupply;
+      delete legacy.westLocalSupply;
+    }
+    for (const creep of Object.values(memory.creeps ?? {})) {
+      const legacy: { logisticsJob?: string; expansionBuilder?: unknown; westEntranceDeparted?: unknown } = creep;
+      delete legacy.expansionBuilder;
+      delete legacy.westEntranceDeparted;
+      if (legacy.logisticsJob === "expansion-carrier") {
+        delete legacy.logisticsJob;
+        creep.westSupport ??= "carrier";
+      }
     }
   },
 };

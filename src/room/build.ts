@@ -1,8 +1,9 @@
 import { collectBlockingConstructionSiteKeys, collectRoadKeys, findTerrainMasks, straightenPath } from "../utils/path.js";
-import { CONSTRUCTION_SITE_LIMIT, nextBlueprintAction, ROOM_BLUEPRINTS, type BlueprintSite, type RoomBlueprint } from "./blueprints.js";
-import { EXPANSION_ROADS, expansionRoadKeys } from "./expansionRoad.js";
+import { nextBlueprintAction, ROOM_BLUEPRINTS, type BlueprintSite, type RoomBlueprint } from "./blueprints.js";
 import { buildLayoutKeySet, diamondLattice, isAdjacentToKeySet, isWithinDistance, mergeCorridorPaths, nodePairs, type LayoutPath } from "./layout.js";
 import { nextRcl4Action } from "./rcl4Construction.js";
+import { nextRcl5Action } from "./rcl5Construction.js";
+import { RCL5_ROAD_KEYS } from "./rcl5Layout.js";
 import { findBlockingStructures, type RoomState } from "./roomState.js";
 import { planWestConstruction } from "./westConstruction.js";
 import { WEST_ROOM } from "./westLayout.js";
@@ -761,7 +762,7 @@ function planBlueprintConstruction(state: RoomState, blueprint: RoomBlueprint): 
       containers: new Set(state.containers.map(({ pos }) => `${pos.x},${pos.y}`)),
       extensionSlots: { limit: getStructureTargets(rcl).extension, built: new Map(extensions.map(({ id, pos }) => [positionKey(pos.x, pos.y), id])) },
     },
-    expansionRoadKeys(state.room.name),
+    RCL5_ROAD_KEYS,
   );
 
   if (action.kind === "remove") {
@@ -933,32 +934,6 @@ function planStructureTargets(
 }
 
 /**
- * 跨房增援路独立于固定蓝图：从近端向远端每 tick 补一个 road 工地。
- * 路线未完成时返回 true，本 tick 不再执行迁移/蓝图，保证“先修路”。
- */
-function planExpansionRoad(state: RoomState): boolean {
-  if (state.room.memory.expansionRoad !== true) return false;
-  const route = EXPANSION_ROADS[state.room.name];
-  if (!route) return false;
-  const built = new Set((state.roads ?? []).map((road) => positionKey(road.pos.x, road.pos.y)));
-  if (route.every((point) => built.has(positionKey(point.x, point.y)))) {
-    delete state.room.memory.expansionRoad;
-    return false;
-  }
-  if (state.constructionSites.filter(({ my }) => my).length >= CONSTRUCTION_SITE_LIMIT) return true;
-  const siteKeys = new Set(state.constructionSites.map((site) => positionKey(site.pos.x, site.pos.y)));
-  const terrain = state.room.getTerrain();
-  for (const point of route) {
-    const key = positionKey(point.x, point.y);
-    if (built.has(key) || siteKeys.has(key)) continue;
-    if (terrain.get(point.x, point.y) & TERRAIN_MASK_WALL) continue;
-    tryCreate(state.room, [point], STRUCTURE_ROAD);
-    return true;
-  }
-  return true;
-}
-
-/**
  * 每房每 tick 最多创建一个工地，优先级 extension → tower → storage。
  * 主干是 spawn 周边 45° 菱形网格 + spawn/source/controller 两两走廊，用于决定建筑邻接位置；
  * 程序化布局不自动创建 road；固定蓝图或玩家手动放置除外。不规划 wall/rampart。
@@ -969,12 +944,12 @@ export function planConstruction(state: RoomState): void {
     planWestConstruction(state);
     return;
   }
-  if (planExpansionRoad(state)) return;
   const targets = getStructureTargets(state.room.controller?.level ?? 0);
   const spawn = state.spawns[0];
   const controller = state.room.controller;
   if (!spawn) return;
-  const migration = state.logistics?.rcl4Action ?? nextRcl4Action(state);
+  const rcl4Action = state.logistics?.rcl4Action ?? nextRcl4Action(state);
+  const migration = rcl4Action?.kind === "complete" ? (nextRcl5Action(state) ?? rcl4Action) : rcl4Action;
   if (migration) {
     if (migration.kind === "build") {
       tryCreate(state.room, [migration], migration.type);
@@ -984,7 +959,7 @@ export function planConstruction(state: RoomState): void {
     } else if (migration.kind === "retire" && state.hostiles.length === 0) {
       const result = migration.structure.destroy();
       if (result !== OK) console.log(`[blueprint] ${state.room.name} retire ${migration.structure.id} failed: ${result}`);
-    } else if (migration.kind === "complete") {
+    } else if (migration.kind === "complete" && controller?.level !== 5) {
       planStructureTargets(state, spawn, controller, targets, ["tower"]);
     }
     return;

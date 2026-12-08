@@ -1,4 +1,4 @@
-import { CreepRole, type WestDispatch } from "../types.js";
+import { CreepRole } from "../types.js";
 import { getBodyCost, getCreepBody } from "../utils/body.js";
 import { buildMovementMatrix, countBodyParts } from "../utils/path.js";
 import { SPAWN_ENERGY_RESERVE } from "./energy.js";
@@ -305,15 +305,15 @@ function clearSpawnWait(memory: RoomMemory): void {
  * 先按房间能量容量确定目标身体成本；能量不够时（仍有 harvester）有界等待，
  * 等不到再退化为当前能量能负担的身体。没有 harvester 时立即产兵，保证恢复边界。
  */
-export function runSpawn(state: RoomState, westSupport?: WestDispatch): void {
+export function runSpawn(state: RoomState): void {
   showSpawning(state.spawns);
   if (state.west) {
     runWestSpawn(state);
     return;
   }
-  if (runLogisticsSpawn(state, westSupport)) return;
+  if (runLogisticsSpawn(state)) return;
 
-  const memories = collectCountedMemories(state.creeps, state.spawningMemories);
+  const memories = collectCountedMemories(state.creeps, state.spawningMemories).filter(({ westSupport }) => !westSupport);
   const counts = countRoles(memories);
   const role = pickRole(counts, getRoleTargets(state.room.energyCapacityAvailable));
   const roomMemory = getRoomSpawnMemory(state.room.name);

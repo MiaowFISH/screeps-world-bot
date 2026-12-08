@@ -57,16 +57,11 @@ export function getWorkerBody(capacity: number): BodyPartConstant[] {
 }
 
 export const WEST_MINER_WORK = 5;
-export const WEST_MINER_CARRY = 1;
-export const WEST_MINER_MOVE = getRoadSwampMoveParts(WEST_MINER_WORK + WEST_MINER_CARRY);
-export const WEST_MINER_BODY: readonly BodyPartConstant[] = [
-  ...Array.from({ length: WEST_MINER_WORK }, () => WORK),
-  ...Array.from({ length: WEST_MINER_CARRY }, () => CARRY),
-  ...Array.from({ length: WEST_MINER_MOVE }, () => MOVE),
-];
+const WEST_STATIONARY_CORE: readonly BodyPartConstant[] = [...Array.from({ length: WEST_MINER_WORK }, () => WORK), CARRY];
+export const WEST_MINER_BODY: readonly BodyPartConstant[] = [...WEST_STATIONARY_CORE, MOVE];
 export const WEST_MINER_BODY_ENERGY = getBodyCost(WEST_MINER_BODY);
 
-/** 固定矿工必须满编；容量不足时不退回残缺身体，继续等待母房或更高 RCL 的 Spawn。 */
+/** 固定矿工满编后能吃满单矿产能。 */
 export function getWestMinerBody(capacity: number): BodyPartConstant[] {
   return capacity >= WEST_MINER_BODY_ENERGY ? [...WEST_MINER_BODY] : [];
 }
@@ -86,8 +81,11 @@ export function getWestBuilderBody(capacity: number): BodyPartConstant[] {
   return capacity >= WEST_BUILDER_BODY_ENERGY ? [...WEST_BUILDER_BODY] : [];
 }
 
-export const WEST_UPGRADER_BODY: readonly BodyPartConstant[] = [...WEST_MINER_BODY];
-export const WEST_UPGRADER_BODY_ENERGY = WEST_MINER_BODY_ENERGY;
+export const WEST_UPGRADER_BODY: readonly BodyPartConstant[] = [
+  ...WEST_STATIONARY_CORE,
+  ...Array.from({ length: getRoadSwampMoveParts(WEST_STATIONARY_CORE.length) }, () => MOVE),
+];
+export const WEST_UPGRADER_BODY_ENERGY = getBodyCost(WEST_UPGRADER_BODY);
 
 /** 固定 5WORK Upgrader（5W1C3M，700 能量）：站控制器箱旁持续升级，道路满速。 */
 export function getWestUpgraderBody(capacity: number): BodyPartConstant[] {

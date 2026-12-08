@@ -48,6 +48,23 @@ describe("migrateMemory", () => {
 
     expect(memory.creeps.Harvester1).toEqual({ role: "Harvester", sourceId: "abc" });
   });
+
+  it("clears the west reinforcement schedule and keeps legacy creeps available for transition", () => {
+    const home = { rcl4LayoutComplete: true as const, expansionRoad: true, westExpansion: true, westEntranceSupply: { nextDeparture: 30 } };
+    const west = { manualLayout: true, westEntrance: true, westLocalSupply: true };
+    const carrier = { role: "Carrier", room: "E28S57", logisticsJob: "expansion-carrier", westEntranceDeparted: true };
+    const miner: CreepMemory = { room: "E27S57", role: "Harvester", logisticsMine: "mine-east", westJob: "miner" };
+    const memory = memoryWith({
+      version: 2,
+      rooms: { E28S57: home, E27S57: west },
+      creeps: { carrier: carrier as unknown as CreepMemory, miner },
+    });
+
+    migrateMemory(memory);
+
+    expect(memory.rooms).toEqual({ E28S57: { rcl4LayoutComplete: true }, E27S57: { manualLayout: true } });
+    expect(memory.creeps).toEqual({ carrier: { role: "Carrier", room: "E28S57", westSupport: "carrier" }, miner });
+  });
 });
 
 describe("findDeadCreepMemoryNames", () => {

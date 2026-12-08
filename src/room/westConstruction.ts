@@ -1,8 +1,6 @@
 import { sameTile } from "./logisticsLayout.js";
 import type { RoomState } from "./roomState.js";
-import { nextWestProject, WEST_MINE_JOBS, WEST_MINES, WEST_ROOM, westProjectKey, type WestProject } from "./westLayout.js";
-import { westMineRoadKeys, westWorkerProject } from "./westMining.js";
-import { collectWestSupportWork, nextWestSupportProject } from "./westRoads.js";
+import { nextWestProject, WEST_ROOM, westProjectKey, type WestProject } from "./westLayout.js";
 
 export function planWestConstruction(state: RoomState): void {
   const { room, constructionSites, structures, containers, roads, hostiles } = state;
@@ -28,25 +26,6 @@ export function planWestConstruction(state: RoomState): void {
     const result = room.createConstructionSite(project.x, project.y, project.type);
     if (result !== OK && result !== ERR_FULL) console.log(`[build] ${WEST_ROOM} ${westProjectKey(project.type, project)} failed: ${result}`);
   };
-
-  const localRoads = westMineRoadKeys(state);
-  for (const job of WEST_MINE_JOBS) {
-    const project = westWorkerProject(
-      job,
-      localRoads,
-      containers.some(({ pos }) => sameTile(pos, WEST_MINES[job].box)),
-    );
-    if (project && !hasSite(project)) placeProject(project);
-  }
-
-  const supportWork = collectWestSupportWork(state);
-  if (supportWork) {
-    const project = nextWestSupportProject(state, supportWork);
-    if (project && !hasSite(project)) placeProject(project);
-    return;
-  }
-
-  if (room.memory.westEntrance) return;
 
   const next = nextWestProject(room.controller.level, built);
   if (next && !hasSite(next)) placeProject(next);

@@ -12,8 +12,6 @@ import { runBuilderCarrier } from "./builderCarrier.js";
 import { moveToTile, runControllerCarrier, runMineCarrier } from "./carrier.js";
 import { builderDepotStock, runCarrierSupport, unloadMinerals, withdrawBuilderEnergy } from "./carrierSupport.js";
 import { isWorking } from "./energy.js";
-import { runExpansionBuilder } from "./expansionBuilder.js";
-import { runExpansionCarrier } from "./expansionCarrier.js";
 import { waitForNaturalExpiry, retireCarrier, runRecoveryCarrier } from "./recovery.js";
 import { runTowerCarrier } from "./towerCarrier.js";
 
@@ -119,11 +117,6 @@ function runStationaryBuilder(creep: Creep, state: RoomState, logistics: Logisti
 export function runLogisticsWorker(creep: Creep, state: RoomState): boolean {
   const logistics = state.logistics;
   if (!logistics) return false;
-  if (creep.memory.expansionBuilder === true) {
-    if (runExpansionBuilder(creep, state)) return true;
-    // 路线完成后转回普通 builder，交给下面的原有分支处理。
-    delete creep.memory.expansionBuilder;
-  }
   const project = logistics.mineConstruction;
   if (project?.harvester === creep && creep.pos.isNearTo(project.source) && state.room.energyAvailable >= (state.spawnReserve ?? SPAWN_ENERGY_RESERVE)) {
     const building = isWorking(creep.memory.building === true, creep.store[RESOURCE_ENERGY], creep.store.getFreeCapacity());
@@ -136,10 +129,6 @@ export function runLogisticsWorker(creep: Creep, state: RoomState): boolean {
   const job = creep.memory.logisticsJob;
   if (job === "recovery-carrier") {
     runRecoveryCarrier(creep, state, logistics);
-    return true;
-  }
-  if (job === "expansion-carrier") {
-    runExpansionCarrier(creep, state, logistics);
     return true;
   }
   if (job === "tower-carrier") {

@@ -46,6 +46,7 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 - 不要把未验证逻辑直接推到公开世界。发布顺序：私有服 → 观察 → MMO 灰度。
 - Memory 字段先改 `src/types.ts`，再加逻辑。
 - 新增 role 时同时处理：body、spawn 配额、role 分发、Memory 字段。
+- 迁移或上线新计划时，先按岗位盘点在役 Creep；优先让合适的现役人员借调或接班，保留未交接的关键岗位，仍有缺口才孵化。
 - Creep 退役后交还余货、避开道路待命，等待自然到期；永远不得调用 `Creep.suicide()`、`StructureSpawn.recycleCreep()` 或以其他方式主动销毁 Creep。
 - 失败就地暴露；不要用 catch 掩盖错误。若确实需要故障隔离，必须记录完整错误并只在一个明确的边界处理。
 - 不要提交 `screeps.json`，里面有 token。

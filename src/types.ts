@@ -1,13 +1,5 @@
 import type { LogisticsJob, MineJob } from "./room/logisticsLayout.js";
 
-export type WestDispatch =
-  | { job: "scout" | "claimer" }
-  | { job: "worker" | "miner"; mine: MineJob }
-  | { job: "mine-carrier" }
-  | { job: "west-builder" | "west-upgrader" }
-  | { job: "entrance-builder" }
-  | { job: "entrance-carrier" };
-export type WestSupport = WestDispatch["job"] | "carrier" | "builder" | "controller-keeper";
 export type WestJob = "bootstrap-harvester" | "miner" | "mine-carrier" | "hub-carrier" | "builder-carrier" | "controller-carrier" | "controller-keeper";
 
 declare global {
@@ -72,15 +64,6 @@ declare global {
     manualLayout?: boolean;
     /** RAW 首次迁移完成后，日常修复道路不再暂停升级。 */
     rcl4LayoutComplete?: true;
-    /** true 时先修跨房增援路；全部建成后由 planner 自动删除。 */
-    expansionRoad?: true;
-    /** 母房开启西侧扩建，接管后停止从母房补员。 */
-    westExpansion?: true;
-    /** 西房母房施工队工作中：通道优先，完成后建设中央箱。 */
-    westEntrance?: true;
-    westEntranceSupply?: { activeCarrier?: string; nextDeparture?: number };
-    /** 西房的本地物流已为产兵建筑送过能量。 */
-    westLocalSupply?: true;
   }
 
   interface Memory {
@@ -112,11 +95,7 @@ declare global {
     miningSpot?: { x: number; y: number; sourceId: string };
     /** builder 空手等待 harvester 投递的连续 tick 数；取到能量或回退采矿时清零。 */
     energyWaitTicks?: number;
-    /** 专用于跨房增援路的高 WORK builder；路线完成后删除。 */
-    expansionBuilder?: boolean;
-    /** 从母房派往西房的增援职责。 */
-    westSupport?: WestSupport;
-    westEntranceDeparted?: true;
+    westSupport?: string;
     westJob?: WestJob;
     /** upgrader 装填标记：true 表示还没装满、不出发；装满后为 false。 */
     filling?: boolean;
@@ -133,7 +112,5 @@ export enum CreepRole {
   UPGRADER = "Upgrader",
   HARVESTER = "Harvester",
   CARRIER = "Carrier",
-  SCOUT = "Scout",
-  CLAIMER = "Claimer",
   KEEPER = "Keeper",
 }

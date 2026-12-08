@@ -10,22 +10,17 @@ import {
 } from "../src/role/westWorkers";
 import type { RoomState } from "../src/room/roomState";
 import { pickWestPrimaryBuildSite, westBuilderTargetCount } from "../src/room/westBuilderStations";
-import { runWestSpawn, type WestEconomy } from "../src/room/westEconomy";
-import { collectWestExpansion } from "../src/room/westExpansion";
+import type { WestEconomy } from "../src/room/westEconomy";
 import {
   WEST_CONTROLLER,
   WEST_CONTROLLER_BOX,
   WEST_CONTROLLER_DOCK,
-  WEST_HOME,
   WEST_HUB,
-  WEST_MINE_CORRIDORS,
   WEST_MINES,
   WEST_PRODUCTION_ROADS,
   WEST_ROOM,
-  WEST_SPAWN,
   WEST_UPGRADE_STANDS,
 } from "../src/room/westLayout";
-import { WEST_SUPPORT_ROADS } from "../src/room/westRoads";
 import { CreepRole } from "../src/types";
 
 function makeBox(id: string, pos: { x: number; y: number }, energy: number) {
@@ -107,7 +102,6 @@ function baseEconomy(overrides: Partial<WestEconomy> = {}): WestEconomy {
     builderStations: [],
     builders: [],
     upgraders: [],
-    keepers: [],
     mineCarriers: [],
     hubCarriers: [],
     builderCarriers: [],
@@ -226,126 +220,5 @@ describe("west economy optimization", () => {
 
     runControllerCarrier(cc, state, economy);
     expect(cc.transfer).toHaveBeenCalledWith(economy.controllerBox, RESOURCE_ENERGY);
-  });
-
-  it("never spawns local miners or keepers in west room and spawns local builder-carrier/controller-carrier at RCL2", () => {
-    const spawnCreep = vi.fn<() => number>(() => OK);
-    const spawn = { name: "Spawn2", spawning: null, isActive: () => true, spawnCreep } as unknown as StructureSpawn;
-    const hubCarrier = makeCreep("hc", { x: 24, y: 19 }, { westJob: "hub-carrier" }, 0, 200, { [CARRY]: 4 });
-    const site = { id: "ring-1", my: true, structureType: STRUCTURE_ROAD, pos: WEST_PRODUCTION_ROADS[0], progress: 0, progressTotal: 1500 } as ConstructionSite;
-    const state = {
-      room: { name: WEST_ROOM, energyAvailable: 550, energyCapacityAvailable: 550, controller: { my: true, level: 2, ticksToDowngrade: 1000 } },
-      spawns: [spawn],
-      creeps: [hubCarrier],
-      spawningMemories: [],
-      west: baseEconomy({ hubCarriers: [hubCarrier], buildSites: [site], builderTargetCount: 1 }),
-    } as unknown as RoomState;
-
-    runWestSpawn(state);
-    expect(spawnCreep).toHaveBeenCalledWith(
-      [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE],
-      expect.stringContaining("Carrier_E27S57_"),
-      expect.objectContaining({ memory: expect.objectContaining({ westJob: "builder-carrier" }) }),
-    );
-
-    // Without build sites, spawns controller-carrier instead of miner or keeper
-    spawnCreep.mockClear();
-    state.west = baseEconomy({ hubCarriers: [hubCarrier], buildSites: [], builderTargetCount: 0 });
-    runWestSpawn(state);
-    expect(spawnCreep).toHaveBeenCalledWith(
-      [CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE],
-      expect.stringContaining("Carrier_E27S57_"),
-      expect.objectContaining({ memory: expect.objectContaining({ westJob: "controller-carrier" }) }),
-    );
-
-    // Once hub-carrier + controller-carrier exist at RCL2 (550 cap), west room spawns nothing (leaves 5W units & big mine-carrier to mother room)
-    spawnCreep.mockClear();
-    const cc = makeCreep("cc", { x: 24, y: 20 }, { westJob: "controller-carrier" }, 0, 350, { [CARRY]: 7 });
-    state.creeps = [hubCarrier, cc];
-    state.west = baseEconomy({ hubCarriers: [hubCarrier], controllerCarriers: [cc], buildSites: [], builderTargetCount: 0 });
-    runWestSpawn(state);
-    expect(spawnCreep).not.toHaveBeenCalled();
-  });
-
-  it("dispatches miners, single 14C7M mine-carrier, 5W builders, and 5W upgraders from mother room at RCL2 without keeper", () => {
-    const allRoads = [...WEST_SUPPORT_ROADS, ...WEST_MINE_CORRIDORS["mine-west"], ...WEST_MINE_CORRIDORS["mine-east"]].map((pos) => ({ pos }));
-    const containers = [
-      makeBox("b-w", WEST_MINES["mine-west"].box, 1000),
-      makeBox("b-e", WEST_MINES["mine-east"].box, 1000),
-      makeBox("hub", WEST_HUB, 1000),
-      makeBox("ctrl", WEST_CONTROLLER_BOX, 1000),
-    ];
-    const westRoomObj = {
-      name: WEST_ROOM,
-      energyCapacityAvailable: 550,
-      controller: { my: true, level: 2, ticksToDowngrade: 1000 },
-      memory: {},
-      find: () => [],
-    };
-    const homeRoomObj = {
-      name: WEST_HOME,
-      energyCapacityAvailable: 1300,
-      controller: { my: true, level: 4, owner: { username: "me" } },
-      memory: { westExpansion: true },
-    };
-    Object.assign(globalThis, { Game: { time: 1000, rooms: { [WEST_HOME]: homeRoomObj, [WEST_ROOM]: westRoomObj }, gcl: { level: 2 } } });
-
-    const ringSite = {
-      id: "ring-1",
-      my: true,
-      structureType: STRUCTURE_ROAD,
-      pos: WEST_PRODUCTION_ROADS[0],
-      progress: 0,
-      progressTotal: 1500,
-    } as ConstructionSite;
-    const makeStates = (westCreeps: Creep[], sites: ConstructionSite[] = [], westCap = 550) => {
-      westRoomObj.energyCapacityAvailable = westCap;
-      const westState = {
-        room: westRoomObj,
-        creeps: westCreeps,
-        spawningMemories: [],
-        spawns: [{ pos: WEST_SPAWN, isActive: () => true }],
-        containers,
-        roads: allRoads,
-        hostiles: [],
-        constructionSites: sites,
-        west: baseEconomy({
-          buildSites: sites,
-          builderTargetCount: sites.length > 0 ? 1 : 0,
-          builders: westCreeps.filter((c) => c.memory.role === CreepRole.BUILDER),
-          upgraders: westCreeps.filter((c) => c.memory.role === CreepRole.UPGRADER),
-          mineCarriers: westCreeps.filter((c) => c.memory.westJob === "mine-carrier"),
-        }),
-      } as unknown as RoomState;
-      const homeState = {
-        room: homeRoomObj,
-        creeps: [],
-        spawningMemories: [],
-        roads: [],
-        constructionSites: [],
-      } as unknown as RoomState;
-      return [homeState, westState];
-    };
-
-    // 1. Dispatches mine-west miner first (never controller-keeper even at low downgrade timer)
-    expect(collectWestExpansion(makeStates([]))?.next).toEqual({ job: "miner", mine: "mine-west" });
-
-    // 2. With both miners online, dispatches single mine-carrier
-    const mWest = makeCreep("mw", WEST_MINES["mine-west"].box, { westJob: "miner", logisticsMine: "mine-west" }, 0, 50, { [WORK]: 5 });
-    const mEast = makeCreep("me", WEST_MINES["mine-east"].box, { westJob: "miner", logisticsMine: "mine-east" }, 0, 50, { [WORK]: 5 });
-    expect(collectWestExpansion(makeStates([mWest, mEast]))?.next).toEqual({ job: "mine-carrier" });
-
-    // 3. With full 14C7M mine-carrier online and build site active, dispatches 5W west-builder
-    const mc = makeCreep("mc", WEST_HUB, { westJob: "mine-carrier" }, 0, 700, { [CARRY]: 14 });
-    expect(collectWestExpansion(makeStates([mWest, mEast, mc], [ringSite]))?.next).toEqual({ job: "west-builder" });
-
-    // 4. With no build sites left, dispatches 5W west-upgrader until 2 are online
-    expect(collectWestExpansion(makeStates([mWest, mEast, mc], []))?.next).toEqual({ job: "west-upgrader" });
-    const u1 = makeCreep("u1", WEST_UPGRADE_STANDS[0], { role: CreepRole.UPGRADER }, 0, 50, { [WORK]: 5 });
-    const u2 = makeCreep("u2", WEST_UPGRADE_STANDS[1], { role: CreepRole.UPGRADER }, 0, 50, { [WORK]: 5 });
-    expect(collectWestExpansion(makeStates([mWest, mEast, mc, u1, u2], []))?.next).toBeUndefined();
-
-    // 5. At RCL3 (800 cap), mother room stops dispatching west-builder and west-upgrader
-    expect(collectWestExpansion(makeStates([mWest, mEast, mc], [ringSite], 800))?.next).toBeUndefined();
   });
 });

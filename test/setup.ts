@@ -18,6 +18,7 @@ Object.assign(globalThis, {
   STRUCTURE_ROAD: "road",
   STRUCTURE_WALL: "constructedWall",
   STRUCTURE_RAMPART: "rampart",
+  RAMPART_DECAY_AMOUNT: 300,
   TERRAIN_MASK_WALL: 1,
   TERRAIN_MASK_SWAMP: 2,
   BUILD_POWER: 5,

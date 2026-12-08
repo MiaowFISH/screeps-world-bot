@@ -3,9 +3,7 @@ import type { MineJob } from "./logisticsLayout.js";
 
 export const WEST_ROOM = "E27S57";
 export const WEST_HOME = "E28S57";
-export const WEST_HOME_GATE = { x: 1, y: 7 };
 export const WEST_GATE = { x: 48, y: 7 };
-export const WEST_STAGING = { x: 27, y: 20 };
 export const WEST_SPAWN = { x: 24, y: 23 };
 export const WEST_HUB = { x: 25, y: 19 };
 export const WEST_CONTROLLER = { x: 14, y: 37 };
@@ -83,11 +81,6 @@ export const WEST_MINE_ROADS: Readonly<Record<MineJob, readonly Coord[]>> = {
   "mine-west": westMineRoads,
   "mine-east": eastMineRoads,
 };
-/** 矿点到中央的主通路；东矿尾部两格属于控制器支线。 */
-export const WEST_MINE_CORRIDORS: Readonly<Record<MineJob, readonly Coord[]>> = {
-  "mine-west": westMineRoads,
-  "mine-east": eastMineRoads.slice(0, -2),
-};
 const mineRoads = [...westMineRoads, ...eastMineRoads];
 
 export const WEST_CONTROLLER_ROADS: readonly Coord[] = [
@@ -146,15 +139,6 @@ export const WEST_ENTRANCE_ROADS: readonly Coord[] = [
   { x: 26, y: 19 },
 ];
 
-/** 东北入口与控制器运输面的优先接入段；母房 Builder 先完成这 5 格。 */
-export const WEST_CONTROLLER_ACCESS_ROADS: readonly Coord[] = [
-  { x: 33, y: 12 },
-  { x: 32, y: 13 },
-  { x: 31, y: 14 },
-  { x: 30, y: 15 },
-  { x: 29, y: 16 },
-];
-
 const extensions: readonly Coord[] = [
   { x: 26, y: 22 },
   { x: 26, y: 24 },
@@ -184,7 +168,6 @@ export const WEST_TOWER: Coord = { x: 23, y: 27 };
 export const WEST_STORAGE: Coord = { x: 22, y: 26 };
 
 export const WEST_ROAD_KEYS = new Set([...mineRoads, ...WEST_CONTROLLER_ROADS, ...productionRoads, ...WEST_ENTRANCE_ROADS].map(westTileKey));
-export const WEST_ENTRANCE_ROAD_KEYS = new Set(WEST_ENTRANCE_ROADS.map(westTileKey));
 
 const phases = [
   [

@@ -1,32 +1,37 @@
 # TODO
 
-更新时间：2026-12-07
+更新时间：2026-12-08
 当前阶段：0，迭代链路
 
-当前状态：私有服 `W9N9` RCL5（30 extension / 2 tower / 1 storage，本轮新增的 10 extension + 1 tower 已建成，已恢复铺路）、`W10N11` RCL6（21 extension / 1 tower / 1 storage，19 个 extension 工地 + 1 个 tower 工地待建）；已观察到 12 部件 800 身体。MMO 已于 2026-12-03 respawn 到 `E28S57`（RCL2，controller (24,10)，spawn (27,32)，2 个 source 各 3000；当前 37 个已建成 road、5 个 road 工地、5 个 extension 已建成、1 个 container 工地 (31,32) 接近建成，其余 4 个 container 已从蓝图撤掉；已设 `Memory.rooms.E28S57.manualLayout=true`；固定蓝图已部署为 `src/room/blueprints.ts` 的 5 个 extension + 42 个 road + 1 个 container）；旧基地 `W22N19` 已被引擎列入 respawn-prohibited。
+12 月 8 日 `shard3` 快照中，主房 `E28S57` 已到 RCL5，建成 20 座 Extension、2 座 Tower、Storage 和 5 个容器。西房 `E27S57` 已到 RCL4，建成 12 座 Extension、1 座 Tower、Spawn 和 4 个容器，余下 8 座 Extension 和 Storage 已有工地。
 
 ## 进行中
 
-- E28S57 分阶段物流已实现，并已用私有服引擎回放施工交接、固定升级、矿箱与短驳取货。待公开世界灰度观察。
-- E27S57 东北入口通道的 1 Builder + 分批 Carrier 已实现并通过私有服引擎回放（23 格 / 28,500 能量 / 1,140 tick 完成 / 1,201 tick 回收）。Carrier 每轮补满、按卸货窗口错峰放行，单车供能到空仓，其余路外候车。待公开世界灰度观察。
-- E27S57 控制器临时防降级 keeper 已实现并通过私有服引擎回放（母房增援、本地 Spawn、upgrader 在线三种路径）。待公开世界灰度观察。
+- `E27S57` 由本地 Spawn 接班。上线后观察两座矿的轮换、矿驳对中央箱 `(25,19)` 的投递，以及余下 Extension 和 Storage 的施工进度。
+
+## E28S57 RCL5 建设计划
+
+蓝图来自 `plans/maps/E28S57.json`。自动施工的坐标在 `src/room/rcl5Layout.ts`，原有 Spawn、Storage 和五个容器沿用现址。
+
+1. [ ] 补齐围内道路。蓝图共 82 格，其中 65 格已建成、16 格可先施工，最后一格留给西门 `(18,24)`。
+2. [ ] 补建南侧 10 座 Extension，把本房孵化容量从 1,300 提到 1,800。先完成新运输面，再腾出 `(30,37)` 的旧路格。
+3. [ ] 保持 `(25,21)` 的 Tower 值守。Extension 齐备且房间安全时，将旧塔 `(25,22)` 换到 `(29,30)`，随后补建墙内 5 个 Rampart。
+4. [ ] 手动清除 `(18,24)` 的旧墙。等 bot 补出同格的 Road 和 Rampart，并观察新门通行后，再移除旧口 `(20,24)` 的 Road 并补墙。
+5. [ ] 补建 `(30,14)` 的墙，完成蓝图中的围墙。现有墙体的调整由玩家操作。
 
 ## 下一步
 
 - [ ] 私有服 staging profile：RCL3 房间 / 1 秒 tick / CPU 20，用于发布前回归；当前私有服没有 RCL3 房
 - [ ] e2e 增加 spawn 能量采样与 800 身体断言：连续采样确认 spawn/房间能量不归零、观察到 12 部件身体
 - [ ] e2e `creeps-non-decreasing` 容忍死亡→补孵的短暂 14→13→14，避免误报
-- [ ] E28S57 物流灰度：观察控制器箱 `(25,14)` 的施工、长驳往返和两名固定 Upgrader 的补货；RCL3 再观察矿箱 `(35,38)` / `(30,39)`、短驳和 Spawn 供能
+- [ ] 两房灰度观察。核对主房施工期间的控制器补给和塔能量，以及西房矿工本地接班。
 - [ ] 多房与跨 tick 房间缓存：当前每房每 tick 重新 find，规模上去需要评估 CPU
 - [ ] 关注列表：W22N18（RCL8，布局参考；未来情报/扩张观察对象）
 - [ ] 手动布局工具：admon84/screeps-room-planner（在线 URL 带 server=persistent&shard=shard3&room=E28S57 可直接导入地形与已建对象；导出 JSON，不直接建工地）
 
 ## 已完成
 
-- [x] E27S57 控制器临时防降级 keeper（2026-12-07）：RCL1 满窗口 20,000 tick，计时降到 10,000 tick 时触发；专用身体 `1W2C2M`（300 能量，低能量退化 `1W1C1M` / 200），每次成功 `upgradeController` 固定恢复约 100 tick，保级平均只需 `0.01 energy/tick`。keeper 从东矿 `(39,26)` 采能，走到控制器 range 3 的专用站位 `(17,36)` 升级；无道路一轮约 320 tick，100 能量可把半窗口补回接近满窗口。没有 upgrader 时由本地 Spawn 或母房增援派 keeper；upgrader 在线后停止升级并自然退役，不再派新 keeper。`test/controller-keeper.test.ts`、`test/controller-maintenance.test.ts` 与 `test/scenarios/west-expansion.cjs` 的 `keeper` 场景覆盖
-- [x] E27S57 矿箱卸货回采（2026-12-07）：入口施工期间本地工地全部让行，矿箱建成后 Worker 若无工地可建，会把 `building=true` 的残余能量卸进本矿箱并恢复采矿；有工地时才从矿箱缓冲取能，避免满仓卸货后原地循环；`test/west-workers.test.ts` 与 `test/scenarios/west-expansion.cjs` 的 `mine-boxes` 场景覆盖
-- [x] E27S57 入口通道分批增援（2026-12-07）：Builder `8W2C8M`，Carrier `13C13M` 按已建进度 0% 3 辆、5% 5 辆、10% 7 辆、20% 8 辆；不再一次补满 11 辆。真实回放中 23 格全部完成，`westEntrance` 自动清除，班组回收，本地 Worker 0 次抢入口工地；`test/scenarios/west-expansion.cjs` 的 `entrance` 场景覆盖工地顺序、分批阵容、取能/交货和清理
-- [x] E27S57 入口 Carrier 往返调度（2026-12-07）：每轮补满后按单车卸货服务时间放行，650 载重对 8 WORK 时为 17 tick；固定供能车直到空仓，死亡时重新选车，待命车让开道路、Builder 邻格和母房装货位。`test/west-entrance-supply.test.ts` 覆盖选择和间隔，真实引擎 `entrance-supply` 场景覆盖三车同时到场的顺序卸货、半载补满、重复往返间隔和出口等待
+- [x] `E27S57` 路网、中央箱、Spawn 和控制器供能链已建成，进入 RCL4 本地调度。
 - [x] E28S57 蓝图 v2（2026-12-04）：按新 room planner JSON 更新为 5 extension + 42 road + 1 container (31,32)；新增 road (31,33)/(30,32)/(29,31)/(28,30)/(27,29)；另外四个 container (28,29)/(29,30)/(30,31)/(27,28) 已从蓝图撤掉，写入 `removedContainers` 只清理旧工地（每个 5000 能量，暂不建）；`nextBlueprintAction` 顺序为前 2 ext → 全部 road → 剩余 ext → container，container 允许 plain/swamp，其它蓝图外 container 工地保留；`blueprintPlanSignature` 纳入 container 数量，container 掉落后会重新规划；`test/blueprint.test.ts` 与 `test/build-plan.test.ts` 覆盖
 - [x] harvester 远距离投递折返（2026-12-04）：`src/role/harvester.ts` 新增 `preferEnergyDelivery`，比较「去投递 + 投递后回 source」与「去建造/控制器 + 回 source」的完整行程，只有投递不亏才接受；`src/role/energy.ts` 的 `findEnergyTarget`/`deliverEnergy` 增加 accept 过滤；`test/harvester.test.ts` 覆盖控制器旁不折返与 ext 旁正常投递
 - [x] 容器能量路由（2026-12-04）：`findEnergyTarget`/`deliverEnergy` 纳入 container，投递顺序 ext/spawn → 低 tower → container（优先已有能量最多，fill 相同按离 spawn 距离、再按固定坐标顺序，保证填满一个再换）→ storage → 高 tower；容器/storage 只在 spawn/ext 全满后接收；容器建成后 builder/upgrader 只从 container/storage 取能，ext 留给产兵；无容器时允许取 ext 零头（26 也取），但 role 会继续等到满仓才走

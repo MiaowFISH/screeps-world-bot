@@ -52,7 +52,6 @@ function makeState(hub = makeHub()): RoomState {
       builderTargetCount: 0,
       builderStations: [],
       upgraders: [],
-      keepers: [],
       builders: [],
       mineCarriers: [],
       hubCarriers: [],

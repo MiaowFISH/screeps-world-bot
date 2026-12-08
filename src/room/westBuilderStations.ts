@@ -18,7 +18,6 @@ import {
   WEST_UPGRADE_STANDS,
   westTileKey,
 } from "./westLayout.js";
-import { WEST_SUPPORT_ROAD_KEYS } from "./westRoads.js";
 
 export const WEST_BUILDER_MAX = 2;
 /** 剩余建造总量达到 3000（容器或两格以上沼泽路）时启用 2 名固定 Builder。 */
@@ -48,9 +47,7 @@ function rangeBetween(a: Coord, b: Coord): number {
 }
 
 export function collectWestBuildSites(state: RoomState): ConstructionSite[] {
-  return state.constructionSites.filter(
-    (site) => site.my && !(state.room.memory.westEntrance && site.structureType === STRUCTURE_ROAD && WEST_SUPPORT_ROAD_KEYS.has(westTileKey(site.pos))),
-  );
+  return state.constructionSites.filter((site) => site.my);
 }
 
 /** 固定 Builder 优先建控制器容器 (17, 34)，其次中央环路，最后其余工地。 */

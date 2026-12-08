@@ -391,19 +391,13 @@ scp test/scenarios/movement.cjs .tmp/movement-scenario-player.cjs root@100.98.76
 ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use >/dev/null && node .movement-scenario/movement.cjs .movement-scenario/movement-scenario-player.cjs'
 ```
 
-## E27S57 西房扩建
+## E28S57 RCL5 与 E27S57 自治
 
-部署后，在 `shard3` 的控制台执行 `Memory.rooms.E28S57.westExpansion = true` 启动西房开拓。母房增援路仍在施工时先完成该路段。Scout 提供西房视野，GCL 有空位且控制器可占领时再派 Claimer。占领后母房为两座矿各派一名空载 Worker，由它们就地采矿供能。Worker 目标身体是 `5W/2C/13M`，空载沼泽 2 tick 走一格；预算不足时减少 WORK，MOVE 按同一目标重算。
+主房到 RCL5 后衔接 `src/room/rcl5Layout.ts`，先铺墙内道路，再补齐 Extension、换塔、盖 Rampart。墙体调整由玩家操作。西门 `(18,24)` 的旧墙清除后，bot 在该格先铺 Road 再建 Rampart。所有手动步骤及旧路口 `(20,24)` 的封口时机见 `TODO.md`。
 
-西房取得控制权后按 `src/room/westLayout.ts` 中的建筑和物流坐标施工。两个矿箱并行开工，本地 Worker 继续建设中央箱；母房班组负责入口、东西矿路和控制器通道，全部通道齐备后继续建设 Spawn。Worker 满仓开始一轮施工，用空后回矿；母房通道任务期间跳过专用 road 工地。矿箱建成后若暂时没有本地工地，Worker 会把剩余能量卸进各自矿箱并继续采矿。旧 Builder 转为 Worker，旧跨房 Carrier 返回母房交还余货并自然退役。中央驳首次为西房 Spawn 或 Extension 送能后，母房停止补本地 Worker，通道班组仍会完成尚缺的通道。删除 `Memory.rooms.E28S57.westExpansion` 可撤回开拓队，退役 Creep 在路外待命直到自然到期；西房的本地施工可通过其 `manualLayout` 暂停。
+西房由本地 Spawn 补齐采矿、运输、建造与升级岗位。两座矿各配一名 `5W1C1M` Harvester（600 能量），换班提前量为 110 tick，现任矿工工作到自然到期。矿驳往返两座矿箱与中央箱 `(25,19)`，先用现役车，常规补员时 900 容量用 `12C6M`，到 1,050 容量用 `14C7M`。没有现役车且中央断供时，按可用能量先补矿驳，有矿可运时不孵化应急采集员。首次运行会清掉旧调度状态，已在西房工作区的增援按本地岗位接手，其余旧跨房班组返母房交还余货并自然退役。西房可用 `Memory.rooms.E27S57.manualLayout = true` 暂停放置新工地。
 
-母房通道班组依次建设东北入口 23 格、西矿 17 格、东矿主路 14 格、控制器支线 13 格，共 67 格。后续 44 格包括东矿尾部两格和生产区连接格 `(25,26)`，均来自现有蓝图。入口为 `(48,7) → (38,7) → (26,19)`，造价 28,500 能量。班组沿用 `entrance-builder` / `entrance-carrier`，Builder 身体 `8W2C8M`，Carrier `13C13M`；已有成员直接续建，不存在时重新派工。入口按进度 0% / 5% / 10% / 20% 补至 3 / 5 / 7 / 8 辆，后续按全部通道累计进度补员，上限 8 辆。`src/room/westRoads.ts` 从已建 road 推导分段，已有工地继续使用；换段保留供能状态。施工期间 `westEntrance=true`，只规划当前分段，本地 Worker 跳过专用 road；全部建成后清标记，班组返回母房交还余货并等待自然到期。撤销 `westExpansion` 同样会清理施工和供能标记。
-
-Carrier 每轮在 Storage 补满再放行，按单车卸货所需时间错峰：650 载重、8 WORK 建造时为 `ceil(650 / 40) = 17 tick`。供能车持续服务到空仓，随后下一辆接班；同时到场时优先用邻近且已有消耗的车辆，避免多车分摊卸货后一起返程。其他车辆沿当前分支排队，空车沿路返回；后续路段 Builder 站在道路旁的 range 3 施工位，转场时挡在供能车前的候车通过换位让行。母房装货等待避开道路和 Storage 邻格。母房 `westEntranceSupply` 记录供能车和下一次放行时间，任务结束或撤销扩建时自动清理。
-
-控制器临时保级使用 `Keeper` 角色，避免在正式 upgrader 上线前把资源投进完整升级链路。默认身体 `1W2C2M`（300 能量），低能量退化 `1W1C1M`（200 能量）；`upgradeController` 每次成功动作固定恢复约 100 tick，与 WORK 数无关，所以 1 WORK 已足够，保级平均只需 `0.01 energy/tick`。RCL1 满窗口 20,000 tick，计时降到 10,000 tick（半窗口）时触发；keeper 从东矿 `(39,26)` 采能，走到控制器 range 3 的专用站位 `(17,36)` 升级。无道路路径成本 74，`1W2C2M` 空载去矿 48 tick、满载回控制器 122 tick、采满 50 tick、升级 100 tick，一轮约 320 tick；100 能量可把半窗口补回接近满窗口。没有 upgrader 时由本地 Spawn 或母房增援派 keeper；upgrader 在线后停止升级并自然退役，不再派新 keeper。
-
-私有服独立回放的入口是 `test/scenarios/west-expansion.cjs`。从私有服安装目录用 Node 24 执行，依次传入构建产物、`E28S57` 与 `E27S57` 地形 JSON、西房蓝图、MMO `E28S57` 的 `room-objects` 快照 JSON、场景名。`opening` / `handoff` / `mine-boxes` / `keeper` 验证开荒、交接、矿箱卸货回采和控制器保级；`entrance` / `entrance-supply` 验证入口施工与单线补给。`roads`（同 `mine-roads`）/ `roads-dispatch` / `roads-cancel` 分别验证已有班组续建、重新派工和中途撤销，场景名后再传道路分段 JSON。上传时将 `west-entrance-supply.cjs`、`west-roads.cjs` 与主运行器放在同一目录。分段数据通过 `bun test/scenarios/export-west-roads.ts > .tmp/west-road-works.json` 导出，避免在测试里重复维护蓝图。运行器逐 tick 断言没有自毁或 Spawn 回收意图；道路场景还验证单车供能、分段完成顺序、标记清理和自然到期。
+从私有服安装目录用 Node 24 运行隔离回放。`test/scenarios/logistics.cjs` 接收构建产物、`live-rcl5`、主房快照和房间蓝图。快照包含 `time`、`terrain`、`objects`、`memory` 和 `roomMemory`。`test/scenarios/west-economy.cjs` 接收构建产物、主房与西房地形 JSON 及主房快照，验证矿工换班、矿驳供能、施工和旧班组自然退役。末尾加 `handoff` 验证断供时复用现役 Carrier，加 `emergency-haul` 验证没有可借调车辆时从现有预算补矿驳。
 
 ## 私有服链路体检
 

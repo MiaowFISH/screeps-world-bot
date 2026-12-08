@@ -1,6 +1,7 @@
 import type { Coord } from "./build.js";
-import { expansionRoadKeys } from "./expansionRoad.js";
 import { E28S57_LOGISTICS, E28S57_NORTH_ROAD, MINE_JOBS } from "./logisticsLayout.js";
+import { RCL4_ROOM } from "./rcl4Layout.js";
+import { RCL5_ROAD_KEYS } from "./rcl5Layout.js";
 
 /**
  * 固定房间蓝图：由玩家用 room planner 导出，代码只负责按顺序补齐工地。
@@ -158,7 +159,7 @@ export function blueprintRoadKeys(roomName: string): ReadonlySet<string> {
   const cached = blueprintRoadKeyCache.get(roomName);
   if (cached) return cached;
   const keys = new Set([...blueprint.roads, ...(blueprint.rcl3Roads ?? [])].map(blueprintKey));
-  for (const key of expansionRoadKeys(roomName)) keys.add(key);
+  if (roomName === RCL4_ROOM) for (const key of RCL5_ROAD_KEYS) keys.add(key);
   blueprintRoadKeyCache.set(roomName, keys);
   return keys;
 }

@@ -3,7 +3,7 @@ import * as BuilderRole from "./role/builder.js";
 import * as HarvesterRole from "./role/harvester.js";
 import { runLogisticsWorker } from "./role/logisticsWorker.js";
 import * as UpgraderRole from "./role/upgrader.js";
-import { runWestSupport } from "./role/westSupport.js";
+import { adoptWestSupport, retireWestSupport } from "./role/westTransition.js";
 import { runWestWorker } from "./role/westWorkers.js";
 import { planConstruction } from "./room/build.js";
 import { isRoomEnabled } from "./room/config.js";
@@ -11,8 +11,6 @@ import { parkedControllerCarrierTile } from "./room/logistics.js";
 import { collectRoomState, type RoomState } from "./room/roomState.js";
 import { runSpawn } from "./room/spawn.js";
 import { runTower } from "./room/tower.js";
-import { collectWestExpansion } from "./room/westExpansion.js";
-import { WEST_HOME } from "./room/westLayout.js";
 import { buildMemoryStats } from "./stats.js";
 import { CreepRole } from "./types.js";
 import { getMovementStats } from "./utils/path.js";
@@ -26,6 +24,7 @@ const EMPTY_CREEPS: Creep[] = [];
 function groupCreepsByRoom(creeps: Creep[]): Map<string, Creep[]> {
   const byRoom = new Map<string, Creep[]>();
   for (const creep of creeps) {
+    if (creep.memory.westSupport) adoptWestSupport(creep);
     const roomName = creep.memory.room ?? creep.room.name;
     const list = byRoom.get(roomName);
     if (list) list.push(creep);
@@ -147,20 +146,19 @@ function runTick(): void {
   );
 
   handleOrphanCreeps(creeps, states);
-  const westExpansion = collectWestExpansion(states);
 
   for (const state of states) {
     for (const tower of state.towers) {
       runTower(tower, state.hostiles, state.damagedStructures);
     }
     planConstruction(state);
-    runSpawn(state, state.room.name === WEST_HOME ? westExpansion?.next : undefined);
+    runSpawn(state);
   }
 
   for (const state of states) {
     for (const creep of state.creeps) {
       if (creep.spawning) continue;
-      if (runWestSupport(creep, state, westExpansion) || runWestWorker(creep, state)) continue;
+      if (retireWestSupport(creep, state) || runWestWorker(creep, state)) continue;
       if (runLogisticsWorker(creep, state)) continue;
       getRoleRunner(creep.memory.role)?.(creep, state);
     }

@@ -66,12 +66,19 @@ describe("pickRepairTarget tiers", () => {
     expect(
       pickRepairTarget(
         [
-          { id: "rampart", structureType: STRUCTURE_RAMPART, hits: 100, hitsMax: 1_000_000 },
+          { id: "rampart", structureType: STRUCTURE_RAMPART, hits: RAMPART_DECAY_AMOUNT + 1, hitsMax: 1_000_000 },
           { id: "spawn", structureType: STRUCTURE_SPAWN, hits: 4500, hitsMax: 5000 },
         ],
         { energy: 1000 },
       )?.id,
     ).toBe("spawn");
+  });
+
+  it("repairs a rampart that would disappear at the next decay before other maintenance", () => {
+    const rampart = { structureType: STRUCTURE_RAMPART, hits: RAMPART_DECAY_AMOUNT, hitsMax: 1_000_000 };
+    const road = { structureType: STRUCTURE_ROAD, hits: 4000, hitsMax: 5000 };
+    expect(pickRepairTarget([road, rampart], { energy: TOWER_REPAIR_MIN_ENERGY })).toBe(rampart);
+    expect(pickRepairTarget([road, rampart], { energy: TOWER_REPAIR_MIN_ENERGY - 1 })).toBe(road);
   });
 
   it("repairs wall/rampart only with enough energy and below the defense cap", () => {

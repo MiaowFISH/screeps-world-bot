@@ -1,10 +1,8 @@
-import { BUILDER_WORK_RANGE } from "../room/builderStations.js";
 import { sameTile, type MineJob } from "../room/logisticsLayout.js";
 import { harvestAtSpot } from "../room/mining.js";
 import type { RoomState } from "../room/roomState.js";
-import type { WestEconomy } from "../room/westEconomy.js";
+import { westProductionSupplied, type WestEconomy } from "../room/westEconomy.js";
 import { WEST_CONTROLLER_DOCK, WEST_MINE_JOBS, WEST_MINES, WEST_ROAD_KEYS, WEST_ROOM, WEST_UPGRADE_STANDS } from "../room/westLayout.js";
-import { westMineRoadKeys, westWorkerProject } from "../room/westMining.js";
 import { CreepRole } from "../types.js";
 import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
 import { findEnergyTarget, isWorking, pickupLooseEnergy } from "./energy.js";
@@ -53,42 +51,6 @@ function retireWestCreep(creep: Creep, economy: WestEconomy | undefined): void {
   parkCreepOffRoad(creep, WEST_ROAD_KEYS);
 }
 
-function pickWestBootstrapSite(state: RoomState, job: MineJob): ConstructionSite | undefined {
-  const project = westWorkerProject(job, westMineRoadKeys(state), !!state.west?.mines[job]?.box);
-  return project && state.constructionSites.find(({ pos, structureType }) => sameTile(pos, project) && structureType === project.type);
-}
-
-export function runWestBootstrapWorker(creep: Creep, state: RoomState): void {
-  const job = creep.memory.logisticsMine;
-  const mine = job && state.west?.mines[job];
-  if (!mine) return;
-
-  const { source, box } = mine;
-  const atSource = creep.pos.isNearTo(source);
-  const energy = creep.store[RESOURCE_ENERGY];
-  const free = creep.store.getFreeCapacity(RESOURCE_ENERGY);
-  if (creep.memory.sourceId !== source.id) {
-    if (!atSource) {
-      if (energy > 0) creep.drop(RESOURCE_ENERGY);
-      else harvestAtSpot(creep, source, state);
-      return;
-    }
-    creep.memory.sourceId = source.id;
-  }
-
-  const site = pickWestBootstrapSite(state, job);
-  const working = isWorking(creep.memory.building === true, energy, free);
-  creep.memory.building = working;
-  if (working) {
-    if (site && creep.build(site) === ERR_NOT_IN_RANGE) moveCreepTo(creep, site, { range: BUILDER_WORK_RANGE });
-    if (!site && box) supply(creep, box);
-    return;
-  }
-
-  if (site && box && box.store[RESOURCE_ENERGY] >= free) withdraw(creep, box);
-  else if (source.energy > 0) harvestAtSpot(creep, source, state);
-}
-
 function productionTarget(creep: Creep, state: RoomState) {
   return findEnergyTarget(
     creep,
@@ -102,8 +64,7 @@ function productionTarget(creep: Creep, state: RoomState) {
 }
 
 function runBootstrapHarvester(creep: Creep, state: RoomState, economy: WestEconomy): void {
-  const supplyReady = economy.hubCarriers.length > 0 && !!economy.hub && (economy.hub.store[RESOURCE_ENERGY] > 0 || economy.mineCarriers.length > 0);
-  if (supplyReady) {
+  if (westProductionSupplied(state, economy)) {
     retireWestCreep(creep, economy);
     return;
   }
@@ -125,6 +86,11 @@ function runWestMiner(creep: Creep, economy: WestEconomy): void {
   const mine = economy.mines[job];
   const box = mine?.box;
   if (!mine || !box) return;
+  if (mine.miner !== creep) {
+    if (!creep.pos.inRangeTo(box, 3)) moveCreepTo(creep, box, { range: 3 });
+    else parkCreepOffRoad(creep, WEST_ROAD_KEYS);
+    return;
+  }
   const plan = WEST_MINES[job];
   const energy = creep.store[RESOURCE_ENERGY];
   if (!moveToTile(creep, plan.box)) return;
@@ -217,9 +183,7 @@ function runHubCarrier(creep: Creep, state: RoomState, economy: WestEconomy): vo
   const target = productionTarget(creep, state);
   if (creep.store[RESOURCE_ENERGY] > 0) {
     if (target) {
-      if (supply(creep, target) && (target.structureType === STRUCTURE_SPAWN || target.structureType === STRUCTURE_EXTENSION)) {
-        state.room.memory.westLocalSupply = true;
-      }
+      supply(creep, target);
     } else if (storage && hub.store[RESOURCE_ENERGY] >= HUB_RESERVE && storage.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
       supply(creep, storage);
     } else if (hub.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
