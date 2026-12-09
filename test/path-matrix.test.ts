@@ -115,7 +115,7 @@ describe("buildMovementMatrix sharing", () => {
     expect(matrix.get(5, 1)).toBe(255);
   });
 
-  it("rebuilds the matrix on a new tick but keeps the permanent terrain masks", () => {
+  it("reuses the cached matrix across ticks when room structures do not change", () => {
     const terrainCalls = { count: 0 };
     const room = makeRoom("W3N5", { terrainCalls });
 
@@ -125,7 +125,7 @@ describe("buildMovementMatrix sharing", () => {
     vi.stubGlobal("Game", { time: gameTime + 1, creeps: {} });
     const second = buildMovementMatrix(room, 1, 1);
 
-    expect(second).not.toBe(first);
+    expect(second).toBe(first);
     expect(terrainCalls.count).toBe(readsAfterFirst);
   });
 });

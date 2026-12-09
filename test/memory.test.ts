@@ -63,7 +63,7 @@ describe("migrateMemory", () => {
     migrateMemory(memory);
 
     expect(memory.rooms).toEqual({ E28S57: { rcl4LayoutComplete: true }, E27S57: { manualLayout: true } });
-    expect(memory.creeps).toEqual({ carrier: { role: "Carrier", room: "E28S57", westSupport: "carrier" }, miner });
+    expect(memory.creeps).toEqual({ carrier: { role: "Carrier", room: "E28S57" }, miner });
   });
 });
 

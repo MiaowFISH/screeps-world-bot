@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { blueprintRoadKeys } from "../src/room/blueprints";
+import { blueprintRoadKeys } from "../src/blueprints";
 import { pickStandSpot } from "../src/room/standing";
 
 const plain = { get: () => 0 };
@@ -108,7 +108,9 @@ describe("pickStandSpot", () => {
 
 describe("blueprintRoadKeys", () => {
   it("returns planned roads for a blueprint room and empty for others", () => {
-    expect(blueprintRoadKeys("E28S57").has("35,39")).toBe(true);
+    expect(blueprintRoadKeys("E28S57").has("35,38")).toBe(true);
+    expect(blueprintRoadKeys("E28S57", 4).has("35,39")).toBe(true);
+    expect(blueprintRoadKeys("E28S57", 5).has("35,39")).toBe(false);
     expect(blueprintRoadKeys("unknown").size).toBe(0);
   });
 });

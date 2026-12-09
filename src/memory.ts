@@ -33,13 +33,11 @@ const migrations: Record<number, (memory: Memory) => void> = {
       delete legacy.westLocalSupply;
     }
     for (const creep of Object.values(memory.creeps ?? {})) {
-      const legacy: { logisticsJob?: string; expansionBuilder?: unknown; westEntranceDeparted?: unknown } = creep;
+      const legacy: { logisticsJob?: string; expansionBuilder?: unknown; westEntranceDeparted?: unknown; westSupport?: unknown } = creep;
       delete legacy.expansionBuilder;
       delete legacy.westEntranceDeparted;
-      if (legacy.logisticsJob === "expansion-carrier") {
-        delete legacy.logisticsJob;
-        creep.westSupport ??= "carrier";
-      }
+      delete legacy.westSupport;
+      if (legacy.logisticsJob === "expansion-carrier") delete legacy.logisticsJob;
     }
   },
 };

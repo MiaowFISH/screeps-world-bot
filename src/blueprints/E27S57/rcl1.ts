@@ -1,0 +1,47 @@
+import { buildItems, type StageDelta } from "../types.js";
+import { E27S57_META } from "./meta.js";
+
+/** E27S57 RCL1 增量：双矿箱、矿点至中央箱道路、中央箱与本地 Spawn。 */
+export const E27S57_RCL1: StageDelta = {
+  rcl: 1,
+  add: [
+    ...buildItems("container", [E27S57_META.mines["mine-west"].box, E27S57_META.mines["mine-east"].box]),
+    ...buildItems("road", [
+      [8, 19],
+      [9, 18],
+      [10, 17],
+      [11, 16],
+      [12, 16],
+      [13, 16],
+      [14, 16],
+      [15, 16],
+      [16, 16],
+      [17, 16],
+      [18, 16],
+      [19, 16],
+      [20, 16],
+      [21, 16],
+      [22, 17],
+      [23, 18],
+      [24, 19],
+      [38, 24],
+      [37, 24],
+      [36, 24],
+      [35, 24],
+      [34, 24],
+      [33, 24],
+      [32, 24],
+      [31, 24],
+      [30, 24],
+      [29, 24],
+      [28, 23],
+      [27, 22],
+      [26, 21],
+      [25, 20],
+      [27, 24],
+      [26, 25],
+    ]),
+    ...buildItems("container", [E27S57_META.hub]),
+    ...buildItems("spawn", [E27S57_META.spawn]),
+  ],
+};
