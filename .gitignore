@@ -375,6 +375,7 @@ screeps.json
 
 # Local map data pulled from the Screeps API
 .cache/map/
+.cache/room-history/
 
 # Build artifacts
 tsconfig.temp.json

@@ -10,6 +10,7 @@
     "e2e": "bun scripts/e2e.ts",
     "format": "oxfmt .",
     "format:check": "oxfmt --check .",
+    "history:pull": "bun scripts/history-pull.ts",
     "lint": "oxlint .",
     "lint:fix": "oxlint --fix .",
     "map:analyze": "bun scripts/map-analyze.ts",
