@@ -204,12 +204,20 @@ export function runMineCarrier(creep: Creep, state: RoomState, logistics: Logist
   if (collectLooseCargo(creep, state, logistics, LOOSE_ENERGY_PICKUP_RANGE, needsProduction)) return;
   let job = creep.memory.logisticsMine;
   if (!job || !mines[job]) {
+    const partnerJob = creep.memory.logisticsJob === "mine-relief-carrier" ? "mine-carrier" : "mine-relief-carrier";
+    const partner = logistics.mineHaulRelief ? logistics.workers.get(partnerJob)?.[0] : undefined;
+    const partnerMine = partner?.memory.logisticsMine ?? partner?.memory.logisticsCargoMine;
+    const imminent = !hub || hub.store[RESOURCE_ENERGY] < 400 || needsProduction;
+    const minimum = imminent ? Math.min(50, capacity) : Math.max(1, capacity - 50);
     let most = 0;
     for (const candidate of MINE_JOBS) {
       const stock = mines[candidate]?.box.store[RESOURCE_ENERGY] ?? 0;
-      const imminent = !hub || hub.store[RESOURCE_ENERGY] < 400 || needsProduction;
-      const minimum = imminent ? Math.min(50, capacity) : Math.max(1, capacity - 50);
-      if (stock >= minimum && stock > most) {
+      if (stock < minimum) continue;
+      if (partnerMine && candidate !== partnerMine) {
+        job = candidate;
+        break;
+      }
+      if (stock > most) {
         most = stock;
         job = candidate;
       }

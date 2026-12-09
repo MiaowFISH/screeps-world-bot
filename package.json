@@ -17,8 +17,8 @@
     "map:pull": "bun scripts/map-pull.ts",
     "mmo:status": "bun scripts/mmo-status.ts",
     "prepare": "husky",
-    "push-default": "bun run build && bun scripts/push.ts default",
-    "push-pserver": "bun run build && bun scripts/push.ts pserver",
+    "push:default": "bun run build && bun scripts/push.ts default",
+    "push:pserver": "bun run build && bun scripts/push.ts pserver",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck:test": "tsc -p tsconfig.test.json"

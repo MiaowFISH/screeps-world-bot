@@ -878,30 +878,37 @@ async function checkStationaryBuilder() {
   });
 }
 
-async function checkRcl5BuilderCrew() {
-  const makeRoom = () => ({
+function rcl5LogisticsFixture(westEnergy, eastEnergy) {
+  return {
     ...rcl4SupplyFixture(400, 800),
     controller: { ...fixture().controller, level: 5 },
-    westBox: container(30, 39, 2000),
-    eastBox: container(35, 38, 2000),
+    westBox: container(30, 39, westEnergy),
+    eastBox: container(35, 38, eastEnergy),
     westMiner: creep("westMiner", 30, 39, upgraderBody, 0),
     eastMiner: creep("eastMiner", 35, 38, upgraderBody, 0),
     short: creep("short", 35, 37, longBody, 0),
     long: creep("long", 26, 15, longBody, 400),
     westUp: creep("westUp", 24, 13, upgraderBody, 40),
     eastUp: creep("eastUp", 25, 13, upgraderBody, 40),
+  };
+}
+
+const rcl5LogisticsMemory = {
+  westMiner: { role: "Harvester", room, logisticsJob: "mine-west" },
+  eastMiner: { role: "Harvester", room, logisticsJob: "mine-east" },
+  short: { role: "Carrier", room, logisticsJob: "mine-carrier" },
+  long: { role: "Carrier", room, logisticsJob: "controller-carrier" },
+  westUp: { role: "Upgrader", room, logisticsJob: "upgrade-west" },
+  eastUp: { role: "Upgrader", room, logisticsJob: "upgrade-east" },
+};
+
+async function checkRcl5BuilderCrew() {
+  const makeRoom = () => ({
+    ...rcl5LogisticsFixture(1500, 1500),
     builder: creep("builder", 21, 25, upgraderBody, 0),
     project: { ...site("road", 18, 24, 0), progressTotal: 300 },
   });
-  const memory = {
-    westMiner: { role: "Harvester", room, logisticsJob: "mine-west" },
-    eastMiner: { role: "Harvester", room, logisticsJob: "mine-east" },
-    short: { role: "Carrier", room, logisticsJob: "mine-carrier" },
-    long: { role: "Carrier", room, logisticsJob: "controller-carrier" },
-    westUp: { role: "Upgrader", room, logisticsJob: "upgrade-west" },
-    eastUp: { role: "Upgrader", room, logisticsJob: "upgrade-east" },
-    builder: { role: "Builder", room },
-  };
+  const memory = { ...rcl5LogisticsMemory, builder: { role: "Builder", room } };
   const roomMemory = { rcl4LayoutComplete: true };
 
   await run(
@@ -932,6 +939,7 @@ async function checkRcl5BuilderCrew() {
   let builderSupplied = false;
   let finished;
   let returned = false;
+  let builderReturned = false;
   await run(
     objects,
     { ...memory, standby: { role: "Carrier", room } },
@@ -950,12 +958,16 @@ async function checkRcl5BuilderCrew() {
       if (finished !== undefined) {
         assert.equal(intents.standby?.withdraw, undefined, "完工后不再取施工能量");
         assert.notEqual(intents.standby?.transfer?.id, "builder", "完工后停止给 Builder 补能");
+        assert.equal(intents.builder?.repair, undefined, "施工结束后 Builder 不转为常驻维修");
+        assert.equal(intents.builder?.suicide, undefined);
+        builderReturned ||= !!intents.builder?.transfer && objects.builder.store.energy === 0;
         returned ||= objects.standby.store.energy === 0;
-        if (returned && refilled.size === 2) return true;
+        if (returned && builderReturned && refilled.size === 2) return true;
       } else {
         builderSupplied ||= intents.standby?.transfer?.id === "builder";
         if (!objects.project || objects.project.progress >= objects.project.progressTotal) {
           finished = tick;
+          assert(objects.builder.store.energy > 0, "Builder 完工时还有余货可归还");
           assert(objects.standby.store.energy > 0, "施工车完工时还有余货可归还");
           delete objects.project;
         }
@@ -968,20 +980,90 @@ async function checkRcl5BuilderCrew() {
     `矿驳应取矿箱能量并补充 Spawn 和 Extension：取矿 ${mineCollected}，投递 ${[...refilled]}，库存 ${objects.spawn.store.energy}/${objects.extension0.store.energy}`,
   );
   assert(builderSupplied && finished !== undefined && returned, "施工车应给 Builder 供料、完工后交还余货");
+  assert(builderReturned, "最后一个工地完工后 Builder 也应交还余货");
 
   const idle = makeRoom();
   delete idle.project;
   delete idle.builder;
+  idle.hub.hits = 100000;
   await run(
     idle,
     memory,
     1,
     (_tick, intents, snapshot) => {
-      assert.notEqual(snapshot.creeps[intents.spawn?.createCreep?.name]?.logisticsJob, "builder-carrier", "没有施工组时不补施工车");
+      const order = snapshot.creeps[intents.spawn?.createCreep?.name];
+      assert.notEqual(order?.role, "Builder", "RCL5 只有受损基地箱时不补施工 Builder");
+      assert.notEqual(order?.logisticsJob, "builder-carrier", "没有工地时不补施工车");
     },
     roomMemory,
   );
-  console.log(`rcl5-builder-crew: mine refill, builder delivery and cargo return verified, site completed at +${finished} ticks`);
+  console.log(`rcl5-builder-crew: mine refill, builder delivery and both cargo returns verified, site completed at +${finished} ticks`);
+}
+
+async function checkRcl5MineRelief() {
+  const roomMemory = { rcl4LayoutComplete: true };
+  for (const [stock, needed] of [
+    [3599, false],
+    [3600, true],
+  ]) {
+    const objects = rcl5LogisticsFixture(1800, stock - 1800);
+    objects.extension0.store.energy = 0;
+    await run(
+      objects,
+      rcl5LogisticsMemory,
+      needed ? 2 : 1,
+      (tick, intents, snapshot) => {
+        if (!needed || tick > 0) {
+          assert.notEqual(snapshot.creeps[intents.spawn?.createCreep?.name]?.logisticsJob, "mine-relief-carrier", "低于门槛或已有孵化订单时不再增援");
+          return;
+        }
+        const order = intents.spawn?.createCreep;
+        assert.equal(snapshot.creeps[order?.name]?.logisticsJob, "mine-relief-carrier", "双箱达到 3600 时增援矿驳");
+        assert.deepEqual([order.body.filter((part) => part === "carry").length, order.body.filter((part) => part === "move").length], [6, 3]);
+        assert.equal(objects.spawn.spawning?.name, order.name, "Spawn 实际开始孵化增援");
+      },
+      roomMemory,
+      100,
+    );
+  }
+
+  const objects = rcl5LogisticsFixture(2000, 1900);
+  Object.assign(objects.short, { x: 30, y: 38 });
+  objects.standby = creep("standby", 35, 37, longBody, 0);
+  objects.nearExtension = productionStructure("extension", 34, 36, 50);
+  objects.nearExtension.store.energy = 0;
+  let relievedAt;
+  let returnedAt;
+  let refilled = false;
+  await run(
+    objects,
+    { ...rcl5LogisticsMemory, standby: { role: "Carrier", room, logisticsJob: "builder-carrier" } },
+    200,
+    (tick, intents, snapshot) => {
+      assert.equal(snapshot.creeps.standby.logisticsJob, "mine-relief-carrier", "优先让空载退班施工车接岗");
+      assert.equal(snapshot.creeps.short.logisticsJob, "mine-carrier", "常驻矿驳保留原岗");
+      assert.notEqual(snapshot.creeps[intents.spawn?.createCreep?.name]?.logisticsJob, "mine-relief-carrier", "有增援时不再孵化");
+      if (tick === 0) {
+        assert.equal(intents.short?.withdraw?.id, "westBox");
+        assert.equal(intents.standby?.withdraw?.id, "eastBox", "两辆矿驳分开装货");
+      }
+      refilled ||= intents.standby?.transfer?.id === "nearExtension" && objects.nearExtension.store.energy === 50;
+      if (snapshot.rooms[room]?.mineHaulRelief) return;
+      relievedAt ??= tick;
+      assert.equal(intents.standby?.withdraw, undefined, "退班后停止取矿");
+      assert.equal(intents.standby?.suicide, undefined);
+      assert.equal(intents.spawn?.recycleCreep, undefined);
+      if (objects.standby.store.energy !== 0) return;
+      const parked = !Object.values(objects).some(({ type, x, y }) => type === "road" && x === objects.standby.x && y === objects.standby.y);
+      if (!parked) return;
+      returnedAt = tick;
+      return true;
+    },
+    roomMemory,
+  );
+  assert(refilled, "增援矿驳实际给 Extension 补能");
+  assert(relievedAt !== undefined && returnedAt !== undefined, "库存回落后增援应交货并离开道路");
+  console.log(`rcl5-mine-relief: spawn, reuse and split loads verified, parked at +${returnedAt} ticks after relief stopped at +${relievedAt}`);
 }
 
 async function main() {
@@ -1030,6 +1112,7 @@ async function main() {
     console.log("stationary-builder: one MOVE, container refill and repeat carrier delivery verified");
   }
   if (!scenario || scenario === "rcl5-builder-crew") await checkRcl5BuilderCrew();
+  if (!scenario || scenario === "rcl5-mine-relief") await checkRcl5MineRelief();
   if (scenario === "live-migration") await checkLiveMigration();
   if (scenario === "live-rcl5") await checkLiveRcl5();
 }

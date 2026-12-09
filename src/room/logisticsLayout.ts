@@ -2,7 +2,15 @@ import type { Coord } from "./build.js";
 
 export type MineJob = "mine-east" | "mine-west";
 export type UpgradeJob = "upgrade-west" | "upgrade-east";
-export type LogisticsJob = MineJob | UpgradeJob | "controller-carrier" | "mine-carrier" | "builder-carrier" | "tower-carrier" | "recovery-carrier";
+export type LogisticsJob =
+  | MineJob
+  | UpgradeJob
+  | "controller-carrier"
+  | "mine-carrier"
+  | "mine-relief-carrier"
+  | "builder-carrier"
+  | "tower-carrier"
+  | "recovery-carrier";
 
 interface MineLayout {
   source: Coord;

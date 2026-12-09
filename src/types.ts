@@ -64,6 +64,7 @@ declare global {
     manualLayout?: boolean;
     /** RAW 首次迁移完成后，日常修复道路不再暂停升级。 */
     rcl4LayoutComplete?: true;
+    mineHaulRelief?: true;
   }
 
   interface Memory {
