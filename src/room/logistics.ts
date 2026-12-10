@@ -15,7 +15,7 @@ import { sameCoord, type Coord } from "../utils/coord.js";
 import { SPAWN_ENERGY_RESERVE, TOWER_ENERGY_PRIORITY_THRESHOLD } from "./energy.js";
 import type { RoomState } from "./roomState.js";
 import { planBuilderStations, targetBuilderCount, type BuilderStation } from "./stations.js";
-import { decayRepairEnergy } from "./tower.js";
+import { TOWER_DEFENSE_REPAIR_MIN_ENERGY, TOWER_REPAIR_MIN_ENERGY, decayRepairEnergy, getDefenseRepairCap, hasDefenseRepairBacklog } from "./tower.js";
 
 export { BUILDER_WORK_RANGE } from "./stations.js";
 export const TOWER_CARRIER_STOP_REPAIR_ENERGY = 1000;
@@ -48,7 +48,7 @@ export interface LogisticsState {
   builderStations: BuilderStation[];
   mineHaulRelief: boolean;
   controllerNeedsDelivery: boolean;
-  towerSupply?: { tower: StructureTower; repairEnergy: number };
+  towerSupply?: { tower: StructureTower; repairEnergy: number; needsDefenseRepair: boolean };
   workers: Map<LogisticsJob, Creep[]>;
   pending: ReadonlySet<LogisticsJob>;
   builders: Creep[];
@@ -212,8 +212,16 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   else delete state.room.memory.mineHaulRelief;
 
   const controllerNeedsDelivery = controllerBox ? controllerBox.store[RESOURCE_ENERGY] <= (blueprint.separateHubCarrier ? 1600 : 800) : false;
-  const towerTarget = blueprint.towerUnload ? state.towers.find((t) => t.pos.getRangeTo(blueprint.towerUnload!.x, blueprint.towerUnload!.y) === 1) : undefined;
-  const towerSupply = towerTarget ? { tower: towerTarget, repairEnergy: decayRepairEnergy(towerTarget, state.damagedStructures) } : undefined;
+  const activeTowers = state.towers.filter((t) => (typeof t.isActive === "function" ? t.isActive() : true));
+  const towerTarget = activeTowers.slice().sort((a, b) => a.store[RESOURCE_ENERGY] - b.store[RESOURCE_ENERGY])[0];
+  const defenseCap = state.defenseRepairCap ?? getDefenseRepairCap(controller.level);
+  const towerSupply = towerTarget
+    ? {
+        tower: towerTarget,
+        repairEnergy: decayRepairEnergy(towerTarget, state.damagedStructures),
+        needsDefenseRepair: hasDefenseRepairBacklog(state.damagedStructures, defenseCap),
+      }
+    : undefined;
 
   const hasBuffer = Boolean((hub && hub.store[RESOURCE_ENERGY] > 0) || (storage && storage.store[RESOURCE_ENERGY] > 0));
   reuseSpareCarriers(
@@ -271,7 +279,7 @@ export function getLogisticsBody(blueprint: RoomBlueprint, role: CreepRole, job:
   if (job === "hub-carrier") return getCarrierBody(4, 4, budget);
   if (job === "builder-carrier") return getCarrierBody(blueprint.separateHubCarrier ? 8 : 6, blueprint.separateHubCarrier ? 4 : 6, budget);
   if (job === "controller-carrier") return getCarrierBody(8, 4, budget);
-  if (job === "tower-carrier") return getCarrierBody(2, 1, budget);
+  if (job === "tower-carrier") return getCarrierBody(4, 2, budget);
   if (role === CreepRole.BUILDER) return budget >= FIXED_BUILDER_ENERGY ? [...FIXED_BUILDER_BODY] : getCreepBody(CreepRole.BUILDER, budget);
   return getCreepBody(role, budget);
 }
@@ -319,6 +327,10 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   }
   if (controllerBox) {
     for (const job of UPGRADE_JOBS) if (needsJob(workers, pending, job, UPGRADER_LEAD)) return { role: CreepRole.UPGRADER, job };
+  } else {
+    const hasUpgrader =
+      state.creeps.some((c) => !c.spawning && c.memory.role === CreepRole.UPGRADER) || state.spawningMemories.some((m) => m.role === CreepRole.UPGRADER);
+    if (!hasUpgrader) return { role: CreepRole.UPGRADER };
   }
 
   const activeBuilders =
@@ -330,14 +342,15 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   if (logistics.mineHaulRelief && mineCarrierReady && needsJob(workers, pending, "mine-relief-carrier", 0)) {
     return { role: CreepRole.CARRIER, job: "mine-relief-carrier" };
   }
-  if (
-    towerSupply &&
-    towerSupply.repairEnergy >= TOWER_CARRIER_START_REPAIR_ENERGY &&
+  const hasTowerDepot =
+    (hub && hub.store[RESOURCE_ENERGY] >= TOWER_CARRIER_START_HUB_ENERGY) || (storage && storage.store[RESOURCE_ENERGY] >= TOWER_CARRIER_START_HUB_ENERGY);
+  const towerNeedsCarrier =
+    towerSupply !== undefined &&
     towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD &&
-    hub &&
-    hub.store[RESOURCE_ENERGY] >= TOWER_CARRIER_START_HUB_ENERGY &&
-    needsJob(workers, pending, "tower-carrier", 0)
-  ) {
+    (towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_REPAIR_MIN_ENERGY ||
+      towerSupply.repairEnergy >= TOWER_CARRIER_START_REPAIR_ENERGY ||
+      (towerSupply.needsDefenseRepair && towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_DEFENSE_REPAIR_MIN_ENERGY));
+  if (!blueprint.separateHubCarrier && towerNeedsCarrier && hasTowerDepot && needsJob(workers, pending, "tower-carrier", 0)) {
     return { role: CreepRole.CARRIER, job: "tower-carrier" };
   }
   return undefined;

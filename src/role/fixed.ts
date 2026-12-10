@@ -1,6 +1,6 @@
 import { blueprintRoadKeys, MINE_JOBS, type MineJob, type UpgradeJob } from "../blueprints/index.js";
 import { LOOSE_ENERGY_PICKUP_RANGE, TOWER_ENERGY_PRIORITY_THRESHOLD } from "../room/energy.js";
-import { refillAmount, TOWER_CARRIER_HUB_RESERVE, TOWER_CARRIER_STOP_REPAIR_ENERGY, type LogisticsState } from "../room/logistics.js";
+import { refillAmount, TOWER_CARRIER_HUB_RESERVE, type LogisticsState } from "../room/logistics.js";
 import type { RoomState } from "../room/roomState.js";
 import { CreepRole } from "../types.js";
 import { sameCoord, type Coord } from "../utils/coord.js";
@@ -198,7 +198,9 @@ function runHubCarrier(creep: Creep, state: RoomState, logistics: LogisticsState
     state,
     undefined,
     (t) =>
-      t.structureType === STRUCTURE_SPAWN || t.structureType === STRUCTURE_EXTENSION || (t.structureType === STRUCTURE_TOWER && t.store[RESOURCE_ENERGY] < 350),
+      t.structureType === STRUCTURE_SPAWN ||
+      t.structureType === STRUCTURE_EXTENSION ||
+      (t.structureType === STRUCTURE_TOWER && t.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD),
   );
   if (creep.store[RESOURCE_ENERGY] > 0) {
     if (target) transferTo(creep, target);
@@ -340,23 +342,39 @@ function runControllerCarrier(creep: Creep, state: RoomState, logistics: Logisti
 }
 
 function runTowerCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
-  const { towerSupply, hub, blueprint } = logistics;
+  const { towerSupply, hub, storage, blueprint } = logistics;
   const { towerLoad, towerUnload } = blueprint;
+  const depot =
+    hub && hub.store[RESOURCE_ENERGY] > TOWER_CARRIER_HUB_RESERVE
+      ? hub
+      : storage && storage.store[RESOURCE_ENERGY] > TOWER_CARRIER_HUB_RESERVE
+        ? storage
+        : undefined;
   const retiring =
     creep.memory.towerCarrierRetiring === true ||
     !towerSupply ||
-    !towerLoad ||
-    !towerUnload ||
-    towerSupply.repairEnergy <= TOWER_CARRIER_STOP_REPAIR_ENERGY ||
     towerSupply.tower.store[RESOURCE_ENERGY] >= TOWER_ENERGY_PRIORITY_THRESHOLD ||
-    (hub?.store[RESOURCE_ENERGY] ?? 0) <= TOWER_CARRIER_HUB_RESERVE;
+    (!depot && creep.store[RESOURCE_ENERGY] === 0);
 
-  if (retiring || !towerSupply || !towerLoad || !towerUnload) {
+  if (retiring || !towerSupply) {
     creep.memory.towerCarrierRetiring = true;
     return retireFixedCreep(creep, state, logistics);
   }
-  if (creep.store[RESOURCE_ENERGY] > 0) return void (moveToTile(creep, towerUnload) && creep.transfer(towerSupply.tower, RESOURCE_ENERGY));
-  if (hub && moveToTile(creep, towerLoad)) withdrawDepot(creep, hub, logistics, TOWER_CARRIER_HUB_RESERVE);
+  if (creep.store[RESOURCE_ENERGY] > 0) {
+    const useDock = towerUnload && towerSupply.tower.pos.getRangeTo(towerUnload.x, towerUnload.y) === 1;
+    if (useDock) {
+      if (moveToTile(creep, towerUnload)) creep.transfer(towerSupply.tower, RESOURCE_ENERGY);
+    } else {
+      transferTo(creep, towerSupply.tower);
+    }
+    return;
+  }
+  if (!depot) return park(creep, state);
+  if (depot === hub && towerLoad) {
+    if (moveToTile(creep, towerLoad)) withdrawDepot(creep, hub, logistics, TOWER_CARRIER_HUB_RESERVE);
+    return;
+  }
+  withdrawDepot(creep, depot, logistics, TOWER_CARRIER_HUB_RESERVE);
 }
 
 export function runFixedRole(creep: Creep, state: RoomState): boolean {

@@ -119,7 +119,7 @@ function runTick(): void {
   handleOrphanCreeps(creeps, states);
 
   for (const state of states) {
-    for (const tower of state.towers) runTower(tower, state.hostiles, state.damagedStructures);
+    for (const tower of state.towers) runTower(tower, state.hostiles, state.damagedStructures, state.defenseRepairCap);
     planConstruction(state);
     runSpawn(state);
   }

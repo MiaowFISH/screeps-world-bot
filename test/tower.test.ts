@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFENSE_EMERGENCY_CAP,
   DEFENSE_REPAIR_CAP,
   TOWER_DEFENSE_REPAIR_MIN_ENERGY,
   TOWER_REPAIR_MIN_ENERGY,
   chooseTowerAction,
+  computeRoomDefenseCap,
   getDefenseRepairCap,
   pickRepairTarget,
 } from "../src/room/tower";
@@ -103,5 +105,48 @@ describe("pickRepairTarget tiers", () => {
     const wall = { id: "wall", structureType: STRUCTURE_WALL, hits: 60_000, hitsMax: 200_000 };
     expect(pickRepairTarget([wall], { energy: 1000, defenseCap: getDefenseRepairCap(3) })).toBeUndefined();
     expect(pickRepairTarget([wall], { energy: 1000, defenseCap: getDefenseRepairCap(5) })?.id).toBe("wall");
+  });
+
+  it("repairs walls and ramparts by lowest absolute hits so 1-hit walls are pulled up with ramparts", () => {
+    const structures = [
+      { id: "rampart", structureType: STRUCTURE_RAMPART, hits: 2_000, hitsMax: 3_000_000 },
+      { id: "new-wall", structureType: STRUCTURE_WALL, hits: 1, hitsMax: 300_000_000 },
+      { id: "old-wall", structureType: STRUCTURE_WALL, hits: 6_500_000, hitsMax: 300_000_000 },
+    ];
+    expect(pickRepairTarget(structures, { energy: 700, defenseCap: 10_000 })?.id).toBe("new-wall");
+
+    // 墙 100k、Rampart 5k 时虽然墙的 hits/hitsMax 比例更低，但按绝对血量应先补薄弱的 Rampart。
+    const uneven = [
+      { id: "thick-wall", structureType: STRUCTURE_WALL, hits: 100_000, hitsMax: 300_000_000 },
+      { id: "thin-rampart", structureType: STRUCTURE_RAMPART, hits: 5_000, hitsMax: 3_000_000 },
+    ];
+    expect(pickRepairTarget(uneven, { energy: 700, defenseCap: 200_000 })?.id).toBe("thin-rampart");
+  });
+
+  it("scales defense repair cap progressively by room state, energy reserve, and RCL ceiling", () => {
+    // 有工地或基础设施积压时限制在应急保底档（10k），优先拉起 1 hit 墙与新 Rampart。
+    expect(
+      computeRoomDefenseCap({
+        rcl: 5,
+        energyReserve: 350_000,
+        hasConstructionSites: true,
+        damagedStructures: [],
+      }),
+    ).toBe(DEFENSE_EMERGENCY_CAP);
+
+    expect(
+      computeRoomDefenseCap({
+        rcl: 5,
+        energyReserve: 350_000,
+        hasConstructionSites: false,
+        damagedStructures: [{ structureType: STRUCTURE_ROAD, hits: 2_000, hitsMax: 5_000 }],
+      }),
+    ).toBe(DEFENSE_EMERGENCY_CAP);
+
+    // 基建稳定后按储能逐步抬升，并受 RCL 封顶约束。
+    expect(getDefenseRepairCap(4, { energyReserve: 135_000 })).toBe(200_000);
+    expect(getDefenseRepairCap(4, { energyReserve: 500_000 })).toBe(300_000);
+    expect(getDefenseRepairCap(5, { energyReserve: 344_000 })).toBe(500_000);
+    expect(getDefenseRepairCap(5, { energyReserve: 500_000 })).toBe(1_000_000);
   });
 });

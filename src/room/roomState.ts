@@ -2,6 +2,7 @@ import { coordKey } from "../utils/coord.js";
 import { primeRoomPathCache } from "../utils/path.js";
 import { MIN_PICKUP_ENERGY } from "./energy.js";
 import { collectLogistics, type LogisticsState } from "./logistics.js";
+import { computeRoomDefenseCap } from "./tower.js";
 
 /** 每 tick 每房单次采集的只读快照，role、tower、spawn、path 共用同一份结果。 */
 export interface RoomState {
@@ -22,6 +23,7 @@ export interface RoomState {
   tombstones: Tombstone[];
   damagedStructures: AnyStructure[];
   spawningMemories: CreepMemory[];
+  defenseRepairCap?: number;
   spawnReserve?: number;
   claimedStandKeys?: Set<string>;
 }
@@ -134,6 +136,14 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
     sources.sort((a, b) => spawn.pos.getRangeTo(a) - spawn.pos.getRangeTo(b));
   }
 
+  const energyReserve = (room.storage?.store[RESOURCE_ENERGY] ?? 0) + containers.reduce((sum, c) => sum + c.store[RESOURCE_ENERGY], 0);
+  const defenseRepairCap = computeRoomDefenseCap({
+    rcl: room.controller?.level ?? 0,
+    energyReserve,
+    hasConstructionSites: constructionSites.some((s) => s.my),
+    damagedStructures,
+  });
+
   const state: RoomState = {
     room,
     creeps,
@@ -151,6 +161,7 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
     tombstones,
     damagedStructures,
     spawningMemories,
+    defenseRepairCap,
     claimedStandKeys: new Set<string>(),
   };
   state.logistics = collectLogistics(state);
