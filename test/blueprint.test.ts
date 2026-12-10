@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { blueprintRoadKeys, compileBlueprint, getRoomBlueprint, ROOM_BLUEPRINTS } from "../src/blueprints";
-import { nextBlueprintProject } from "../src/room/blueprintBuild";
+import { nextBlueprintProject, resetBlueprintBuildCache, runBlueprintBuild } from "../src/room/blueprintBuild";
+import type { RoomState } from "../src/room/roomState";
 import { coordKey, typedCoordKey } from "../src/utils/coord";
 
 describe("incremental room blueprints", () => {
@@ -72,5 +73,40 @@ describe("incremental room blueprints", () => {
       expect(compiled.roadKeys.has(coordKey(bp.mines["mine-east"].load))).toBe(true);
     }
     expect(blueprintRoadKeys("W99N99").size).toBe(0);
+  });
+
+  it("still places missing blueprint sites when manualLayout is set on room memory", () => {
+    resetBlueprintBuildCache();
+    vi.stubGlobal("CONTROLLER_STRUCTURES", {
+      extension: { 2: 5 },
+      tower: { 2: 0 },
+    });
+    vi.stubGlobal("LOOK_STRUCTURES", "structure");
+    try {
+      const bp = getRoomBlueprint("E28S57")!;
+      const created: Array<{ x: number; y: number; type: BuildableStructureConstant }> = [];
+      const state = {
+        room: {
+          name: "E28S57",
+          controller: { my: true, level: 2 },
+          memory: { manualLayout: true },
+          lookForAt: () => [],
+          createConstructionSite: (x: number, y: number, type: BuildableStructureConstant) => {
+            created.push({ x, y, type });
+            return OK;
+          },
+        },
+        structures: [],
+        containers: [],
+        roads: [],
+        constructionSites: [],
+        hostiles: [],
+      } as unknown as RoomState;
+
+      runBlueprintBuild(state, bp);
+      expect(created.length).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

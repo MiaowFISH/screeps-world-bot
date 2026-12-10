@@ -12,7 +12,8 @@ export function resetBlueprintBuildCache(): void {
 export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): void {
   const { room, structures, containers, roads, constructionSites, hostiles } = state;
   const rcl = room.controller?.level ?? 0;
-  if (!room.controller?.my || room.memory.manualLayout || hostiles.length > 0 || rcl <= 0) return;
+  // 固定蓝图优先于 manualLayout，仅无蓝图房间受 manualLayout 约束。
+  if (!room.controller?.my || hostiles.length > 0 || rcl <= 0) return;
 
   const sig = `${rcl}:${structures.length}:${containers.length}:${roads?.length ?? 0}:${constructionSites.length}:${hostiles.length}`;
   if (idleSignatures.get(room.name) === sig) return;
