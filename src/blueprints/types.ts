@@ -42,6 +42,10 @@ export interface RoomBlueprint {
   builderWait?: Coord;
   towerLoad?: Coord;
   towerUnload?: Coord;
+  /** 可选：由 controller-carrier 北上顺路补能的中央塔坐标（每趟最多补 70，塔满时全给控制器箱）。 */
+  controllerTower?: Coord;
+  /** 可选：由 mine-carrier 顺带补能的近箱塔坐标。 */
+  mineTower?: Coord;
   /** 可选：需要额外保留供装货的北箱坐标（如 E28S57 RCL4+）。 */
   northBox?: Coord;
   northLoad?: Coord;

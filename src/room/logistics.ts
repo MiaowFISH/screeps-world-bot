@@ -25,16 +25,35 @@ const MINE_RELIEF_START = 3600;
 const MINE_RELIEF_STOP = 2800;
 const CARRIER_REASSIGN_MIN_TTL = 45;
 const MINER_LEAD = 80;
-const UPGRADER_LEAD = 65;
+const UPGRADER_LEAD = 75;
 const TOWER_CARRIER_START_REPAIR_ENERGY = 2000;
 const TOWER_CARRIER_START_HUB_ENERGY = 1000;
 const CARRIER_LEAD: Readonly<Record<string, number>> = {
   "hub-carrier": 30,
-  "mine-carrier": 55,
+  "mine-carrier": 75,
   "mine-relief-carrier": 0,
-  "builder-carrier": 40,
-  "controller-carrier": 55,
+  "builder-carrier": 45,
+  "controller-carrier": 75,
 };
+
+export function targetCarrierCarry(blueprint: RoomBlueprint, job: LogisticsJob | undefined): number {
+  if (job === "mine-carrier") return blueprint.mineCarrierCarry ?? 6;
+  if (job === "mine-relief-carrier") return 6;
+  if (job === "hub-carrier") return 4;
+  if (job === "builder-carrier") return blueprint.separateHubCarrier ? 8 : 6;
+  if (job === "controller-carrier") return 8;
+  if (job === "tower-carrier") return 4;
+  return 0;
+}
+
+export function isUnderSpecCarrier(creep: Creep, blueprint: RoomBlueprint): boolean {
+  if (creep.memory.role !== CreepRole.CARRIER) return false;
+  if (creep.memory.towerCarrierRetiring === true) return true;
+  const job = creep.memory.logisticsJob;
+  if (job === "tower-carrier" && Boolean(blueprint.controllerTower || blueprint.mineTower)) return true;
+  const required = targetCarrierCarry(blueprint, job);
+  return required > 0 && creep.getActiveBodyparts(CARRY) < required;
+}
 
 export interface LogisticsState {
   blueprint: RoomBlueprint;
@@ -83,10 +102,11 @@ export function parkedControllerCarrierTile(logistics: LogisticsState | undefine
   return undefined;
 }
 
-function needsJob(workers: ReadonlyMap<LogisticsJob, Creep[]>, pending: ReadonlySet<LogisticsJob>, job: LogisticsJob, lead: number): boolean {
+function needsJob(workers: ReadonlyMap<LogisticsJob, Creep[]>, pending: ReadonlySet<LogisticsJob>, job: LogisticsJob, lead: number, minCarry = 0): boolean {
   if (pending.has(job)) return false;
-  const crew = workers.get(job);
-  return !crew || crew.length === 0 || (crew.length === 1 && (crew[0].ticksToLive ?? Infinity) <= lead);
+  const rawCrew = workers.get(job) ?? [];
+  const crew = minCarry > 0 ? rawCrew.filter((c) => c.memory.towerCarrierRetiring !== true && c.getActiveBodyparts(CARRY) >= minCarry) : rawCrew;
+  return crew.length === 0 || (crew.length === 1 && (crew[0].ticksToLive ?? Infinity) <= lead);
 }
 
 /** 先盘点并借调空闲/冗余的现役 Carrier 顶岗，断供时允许暂借施工或控制器补给车。 */
@@ -115,9 +135,12 @@ function reuseSpareCarriers(
 
   for (const job of jobs) {
     const lead = CARRIER_LEAD[job] ?? 45;
-    if (!needed[job] || !needsJob(workers, pending, job, lead)) continue;
+    const minCarry = targetCarrierCarry(blueprint, job);
+    if (!needed[job] || !needsJob(workers, pending, job, lead, minCarry)) continue;
     const candidate = all.find((c) => {
-      if (c.memory.logisticsJob === job || (c.ticksToLive ?? 0) <= Math.max(lead, CARRIER_REASSIGN_MIN_TTL)) return false;
+      if (c.memory.logisticsJob === job || c.memory.towerCarrierRetiring === true) return false;
+      if ((c.ticksToLive ?? 0) <= Math.max(lead, CARRIER_REASSIGN_MIN_TTL)) return false;
+      if (!starved && c.getActiveBodyparts(CARRY) < minCarry) return false;
       const prev = c.memory.logisticsJob;
       if (!prev || (!needed[prev] && c.store.getUsedCapacity() === 0)) return true;
       const prevCrew = workers.get(prev) ?? [];
@@ -316,13 +339,20 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
       state.spawningMemories.filter((m) => m.role === CreepRole.HARVESTER && !m.logisticsJob).length;
     if (mobile === 0) return { role: CreepRole.HARVESTER, source: state.sources[0], emergency: true };
   }
-  if (blueprint.separateHubCarrier && hub && needsJob(workers, pending, "hub-carrier", CARRIER_LEAD["hub-carrier"])) {
+  if (
+    blueprint.separateHubCarrier &&
+    hub &&
+    needsJob(workers, pending, "hub-carrier", CARRIER_LEAD["hub-carrier"], targetCarrierCarry(blueprint, "hub-carrier"))
+  ) {
     return { role: CreepRole.CARRIER, job: "hub-carrier" };
   }
-  if (availableMines.length > 0 && needsJob(workers, pending, "mine-carrier", CARRIER_LEAD["mine-carrier"])) {
+  if (availableMines.length > 0 && needsJob(workers, pending, "mine-carrier", CARRIER_LEAD["mine-carrier"], targetCarrierCarry(blueprint, "mine-carrier"))) {
     return { role: CreepRole.CARRIER, job: "mine-carrier" };
   }
-  if (controllerBox && needsJob(workers, pending, "controller-carrier", CARRIER_LEAD["controller-carrier"])) {
+  if (
+    controllerBox &&
+    needsJob(workers, pending, "controller-carrier", CARRIER_LEAD["controller-carrier"], targetCarrierCarry(blueprint, "controller-carrier"))
+  ) {
     return { role: CreepRole.CARRIER, job: "controller-carrier" };
   }
   if (controllerBox) {
@@ -336,15 +366,25 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   const activeBuilders =
     logistics.builders.filter((b) => b.getActiveBodyparts(WORK) > 0).length + state.spawningMemories.filter((m) => m.role === CreepRole.BUILDER).length;
   if (builderLimit > 0 && activeBuilders < builderLimit) return { role: CreepRole.BUILDER };
-  if (builderStations.length > 0 && (hub || storage) && needsJob(workers, pending, "builder-carrier", CARRIER_LEAD["builder-carrier"])) {
+  if (
+    builderStations.length > 0 &&
+    (hub || storage) &&
+    needsJob(workers, pending, "builder-carrier", CARRIER_LEAD["builder-carrier"], targetCarrierCarry(blueprint, "builder-carrier"))
+  ) {
     return { role: CreepRole.CARRIER, job: "builder-carrier" };
   }
-  if (logistics.mineHaulRelief && mineCarrierReady && needsJob(workers, pending, "mine-relief-carrier", 0)) {
+  if (
+    logistics.mineHaulRelief &&
+    mineCarrierReady &&
+    needsJob(workers, pending, "mine-relief-carrier", 0, targetCarrierCarry(blueprint, "mine-relief-carrier"))
+  ) {
     return { role: CreepRole.CARRIER, job: "mine-relief-carrier" };
   }
+  const hasDedicatedTowerSupply = Boolean(blueprint.controllerTower || blueprint.mineTower);
   const hasTowerDepot =
     (hub && hub.store[RESOURCE_ENERGY] >= TOWER_CARRIER_START_HUB_ENERGY) || (storage && storage.store[RESOURCE_ENERGY] >= TOWER_CARRIER_START_HUB_ENERGY);
   const towerNeedsCarrier =
+    !hasDedicatedTowerSupply &&
     towerSupply !== undefined &&
     towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD &&
     (towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_REPAIR_MIN_ENERGY ||

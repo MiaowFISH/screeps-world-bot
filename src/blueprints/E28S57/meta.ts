@@ -12,6 +12,9 @@ export const E28S57_META: Omit<RoomBlueprint, "stages"> = {
   builderWait: { x: 32, y: 31 },
   towerLoad: { x: 32, y: 32 },
   towerUnload: { x: 25, y: 22 },
+  controllerTower: { x: 25, y: 21 },
+  mineTower: { x: 29, y: 30 },
+  mineCarrierCarry: 8,
   northBox: { x: 30, y: 31 },
   northLoad: { x: 30, y: 30 },
   upgradeStands: {

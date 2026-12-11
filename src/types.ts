@@ -66,6 +66,7 @@ declare global {
     /** 兼容线上旧 E27S57 Creep，由 collectLogistics 首次读取时自动迁移到 logisticsJob。 */
     westJob?: string;
     towerCarrierRetiring?: boolean;
+    controllerTowerSupplied?: boolean;
     room?: string;
     building?: boolean;
     working?: boolean;

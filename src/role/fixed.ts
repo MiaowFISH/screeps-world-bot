@@ -1,6 +1,6 @@
 import { blueprintRoadKeys, MINE_JOBS, type MineJob, type UpgradeJob } from "../blueprints/index.js";
 import { LOOSE_ENERGY_PICKUP_RANGE, TOWER_ENERGY_PRIORITY_THRESHOLD } from "../room/energy.js";
-import { refillAmount, TOWER_CARRIER_HUB_RESERVE, type LogisticsState } from "../room/logistics.js";
+import { isUnderSpecCarrier, refillAmount, TOWER_CARRIER_HUB_RESERVE, type LogisticsState } from "../room/logistics.js";
 import type { RoomState } from "../room/roomState.js";
 import { CreepRole } from "../types.js";
 import { sameCoord, type Coord } from "../utils/coord.js";
@@ -13,6 +13,8 @@ const HUB_SURPLUS = 1000;
 const HUB_STOCK_TARGET = 800;
 const NORTH_STOCK_TARGET = 400;
 const CONTROLLER_LOW_ENERGY = 350;
+const CONTROLLER_TOWER_DELIVERY = 70;
+const MINE_TOWER_REFILL_THRESHOLD = 800;
 
 function park(creep: Creep, state: RoomState): void {
   parkCreepOffRoad(creep, blueprintRoadKeys(state.room.name, state.room.controller?.level ?? 8));
@@ -244,6 +246,13 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
     }
 
     if (needsProd && fillProduction(creep, state)) return;
+    if (blueprint.mineTower) {
+      const mineTower = state.towers.find((t) => sameCoord(t.pos, blueprint.mineTower!));
+      if (mineTower && mineTower.store[RESOURCE_ENERGY] < MINE_TOWER_REFILL_THRESHOLD && mineTower.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+        transferTo(creep, mineTower);
+        return;
+      }
+    }
     const dock = cargoMine ? blueprint.mines[cargoMine].storageDock : undefined;
     const unload = (target: StructureContainer | StructureStorage, cap?: number) => {
       const amount = cap !== undefined ? Math.min(creep.store[RESOURCE_ENERGY], cap, target.store.getFreeCapacity(RESOURCE_ENERGY)) : undefined;
@@ -266,6 +275,14 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
   if (!blueprint.separateHubCarrier && collectLooseCargo(creep, state, logistics, LOOSE_ENERGY_PICKUP_RANGE, needsProd)) return;
 
   const capacity = creep.store.getFreeCapacity(RESOURCE_ENERGY);
+  if (!blueprint.separateHubCarrier && needsProd) {
+    const maxMineStock = MINE_JOBS.reduce((max, job) => Math.max(max, mines[job]?.box.store[RESOURCE_ENERGY] ?? 0), 0);
+    if (maxMineStock < capacity) {
+      delete creep.memory.logisticsMine;
+      if (storage && storage.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, storage, logistics, 0);
+      if (hub && hub.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, hub, logistics, 0);
+    }
+  }
   let mineJob = creep.memory.logisticsMine;
   if (!mineJob || !mines[mineJob] || mines[mineJob]!.box.store[RESOURCE_ENERGY] === 0) {
     const partnerJob = creep.memory.logisticsJob === "mine-relief-carrier" ? "mine-carrier" : "mine-relief-carrier";
@@ -290,6 +307,10 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
   const mine = mineJob ? mines[mineJob] : undefined;
   if (!mineJob || !mine) {
     delete creep.memory.logisticsMine;
+    if (!blueprint.separateHubCarrier && needsProd) {
+      if (storage && storage.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, storage, logistics, 0);
+      if (hub && hub.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, hub, logistics, 0);
+    }
     if (!blueprint.separateHubCarrier && collectLooseCargo(creep, state, logistics)) return;
     return park(creep, state);
   }
@@ -303,9 +324,15 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
 
 function runControllerCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
   const { blueprint, hub, northBox, storage, controllerBox } = logistics;
-  if (logistics.workers.get("controller-carrier")?.[0] !== creep) return void moveToTile(creep, blueprint.carrierWait);
+  if (logistics.workers.get("controller-carrier")?.[0] !== creep) {
+    if (isUnderSpecCarrier(creep, blueprint)) return retireFixedCreep(creep, state, logistics);
+    return void moveToTile(creep, blueprint.carrierWait);
+  }
   const cargo = creep.store[RESOURCE_ENERGY];
-  if (cargo === 0 && unloadMinerals(creep, state, logistics)) return;
+  if (cargo === 0) {
+    delete creep.memory.controllerTowerSupplied;
+    if (unloadMinerals(creep, state, logistics)) return;
+  }
 
   const emergency = !blueprint.separateHubCarrier && state.room.energyAvailable < (state.spawnReserve ?? 300) && !logistics.workers.has("mine-carrier");
   if (!logistics.controllerNeedsDelivery && !emergency) {
@@ -318,9 +345,20 @@ function runControllerCarrier(creep: Creep, state: RoomState, logistics: Logisti
     if (emergency && fillProduction(creep, state)) return;
     if (!controllerBox) return void (hub && transferTo(creep, hub));
     if (!moveToTile(creep, blueprint.controllerUnload)) {
-      if (!emergency && !blueprint.separateHubCarrier && controllerBox.store[RESOURCE_ENERGY] >= CONTROLLER_LOW_ENERGY) {
-        const tower = state.towers.find((t) => t.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD && creep.pos.isNearTo(t));
-        if (tower) creep.transfer(tower, RESOURCE_ENERGY, Math.min(50, cargo, TOWER_ENERGY_PRIORITY_THRESHOLD - tower.store[RESOURCE_ENERGY]));
+      if (!emergency && !blueprint.separateHubCarrier) {
+        if (blueprint.controllerTower) {
+          const tower = state.towers.find((t) => sameCoord(t.pos, blueprint.controllerTower!));
+          const free = tower?.store.getFreeCapacity(RESOURCE_ENERGY) ?? 0;
+          if (tower && !creep.memory.controllerTowerSupplied && free > 0 && creep.pos.isNearTo(tower)) {
+            const amount = Math.min(CONTROLLER_TOWER_DELIVERY, cargo, free);
+            if (amount > 0 && creep.transfer(tower, RESOURCE_ENERGY, amount) === OK) {
+              creep.memory.controllerTowerSupplied = true;
+            }
+          }
+        } else if (controllerBox.store[RESOURCE_ENERGY] >= CONTROLLER_LOW_ENERGY) {
+          const tower = state.towers.find((t) => t.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD && creep.pos.isNearTo(t));
+          if (tower) creep.transfer(tower, RESOURCE_ENERGY, Math.min(50, cargo, TOWER_ENERGY_PRIORITY_THRESHOLD - tower.store[RESOURCE_ENERGY]));
+        }
       }
       return;
     }
@@ -351,6 +389,7 @@ function runTowerCarrier(creep: Creep, state: RoomState, logistics: LogisticsSta
         ? storage
         : undefined;
   const retiring =
+    Boolean(blueprint.controllerTower || blueprint.mineTower) ||
     creep.memory.towerCarrierRetiring === true ||
     !towerSupply ||
     towerSupply.tower.store[RESOURCE_ENERGY] >= TOWER_ENERGY_PRIORITY_THRESHOLD ||
