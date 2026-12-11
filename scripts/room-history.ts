@@ -122,12 +122,15 @@ export function* iterateChunkTicks(chunk: HistoryChunk): Generator<TickFrame> {
     return;
   }
 
-  let state: RoomState = structuredClone(chunk.ticks[String(tickNumbers[0])] as RoomState);
+  let state: RoomState = structuredClone((chunk.ticks[String(tickNumbers[0])] ?? {}) as RoomState);
   yield { tick: tickNumbers[0], state };
 
   for (let i = 1; i < tickNumbers.length; i++) {
     const tick = tickNumbers[i];
-    state = applyTickDiff(state, chunk.ticks[String(tick)]);
+    const diff = chunk.ticks[String(tick)];
+    if (diff && typeof diff === "object") {
+      state = applyTickDiff(state, diff);
+    }
     yield { tick, state };
   }
 }
