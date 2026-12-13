@@ -1,6 +1,7 @@
 import { CreepRole } from "../types.js";
-import { getBodyCost, getCreepBody } from "../utils/body.js";
+import { getBodyCost, getBuilderBody, getCreepBody } from "../utils/body.js";
 import { buildMovementMatrix, countBodyParts } from "../utils/path.js";
+import { calculateBuilderDemand } from "./buildDemand.js";
 import { SPAWN_ENERGY_RESERVE } from "./energy.js";
 import { runLogisticsSpawn } from "./logistics.js";
 import { collectBlockingStructureKeys, collectCountedMemories, findBlockingStructures, type RoomState } from "./roomState.js";
@@ -189,7 +190,29 @@ export function runSpawn(state: RoomState): void {
 
   const memories = collectCountedMemories(state.creeps, state.spawningMemories);
   const counts = countRoles(memories);
-  const role = pickRole(counts, getRoleTargets(state.room.energyCapacityAvailable));
+  const maxBuilderBody = getBuilderBody(state.room.energyCapacityAvailable, 50);
+  const maxBuilderWorkParts = maxBuilderBody.filter((part) => part === WORK).length;
+  const pendingBuilders = state.spawningMemories.filter((memory) => memory.role === CreepRole.BUILDER);
+  counts[CreepRole.BUILDER] =
+    pendingBuilders.length +
+    state.creeps.filter(
+      (creep) => !creep.spawning && creep.memory.role === CreepRole.BUILDER && (creep.getActiveBodyparts?.(WORK) ?? creep.memory.workParts ?? 1) > 0,
+    ).length;
+  const builderDemand = calculateBuilderDemand(
+    (state.constructionSites ?? []).filter((site) => site.my),
+    state.creeps
+      .filter((creep) => !creep.spawning && creep.memory.role === CreepRole.BUILDER)
+      .map((builder) => ({
+        workParts: builder.getActiveBodyparts?.(WORK) ?? builder.memory.workParts ?? 1,
+        ticksToLive: builder.ticksToLive,
+      })),
+    pendingBuilders.map((memory) => memory.workParts ?? 1),
+    maxBuilderWorkParts,
+    maxBuilderBody.length * CREEP_SPAWN_TIME,
+  );
+  const targets = getRoleTargets(state.room.energyCapacityAvailable);
+  targets.builder = builderDemand.targetBuilderCount;
+  const role = pickRole(counts, targets);
   const roomMemory = ((Memory.rooms ??= {})[state.room.name] ??= {});
   if (!role) {
     delete roomMemory.spawnWaitSince;
@@ -197,7 +220,11 @@ export function runSpawn(state: RoomState): void {
     return;
   }
 
-  const targetBodyCost = getBodyCost(getCreepBody(role, state.room.energyCapacityAvailable));
+  const targetBody =
+    role === CreepRole.BUILDER
+      ? getBuilderBody(state.room.energyCapacityAvailable, builderDemand.workPartsToSpawn)
+      : getCreepBody(role, state.room.energyCapacityAvailable);
+  const targetBodyCost = getBodyCost(targetBody);
   const spawn = pickIdleSpawn(state.spawns);
   if (!spawn) {
     state.spawnReserve = Math.max(SPAWN_ENERGY_RESERVE, targetBodyCost);
@@ -221,8 +248,9 @@ export function runSpawn(state: RoomState): void {
 
   delete roomMemory.spawnWaitSince;
   state.spawnReserve = SPAWN_ENERGY_RESERVE;
-  const body = getCreepBody(role, available);
+  const body = role === CreepRole.BUILDER ? getBuilderBody(available, builderDemand.workPartsToSpawn) : getCreepBody(role, available);
   const memory: CreepMemory = { role, room: state.room.name };
+  if (role === CreepRole.BUILDER) memory.workParts = body.filter((part) => part === WORK).length;
   if (role === CreepRole.HARVESTER) {
     const { moveParts, nonMoveParts } = countBodyParts(body);
     const workParts = body.filter((p) => p === WORK).length;

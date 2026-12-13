@@ -356,4 +356,30 @@ describe("runSpawn busy-spawn reserve", () => {
     withGameGlobals(() => runSpawn(state));
     expect(state.spawnReserve).toBe(SPAWN_ENERGY_RESERVE);
   });
+
+  it("sizes a generic Builder from remaining construction work", () => {
+    let spawned: { body: BodyPartConstant[]; memory: CreepMemory } | undefined;
+    const roles = [CreepRole.HARVESTER, CreepRole.HARVESTER, CreepRole.HARVESTER, CreepRole.HARVESTER, CreepRole.UPGRADER, CreepRole.UPGRADER];
+    const state = {
+      room: { name: "E1N1", energyCapacityAvailable: 1300, energyAvailable: 1300 },
+      creeps: roles.map((role) => ({ spawning: false, memory: { role } })),
+      spawningMemories: [],
+      constructionSites: [{ my: true, progress: 0, progressTotal: 50_000 }],
+      spawns: [
+        {
+          spawning: null,
+          spawnCreep: (body: BodyPartConstant[], _name: string, options: { memory: CreepMemory }) => {
+            spawned = { body, memory: options.memory };
+            return OK;
+          },
+        },
+      ],
+    } as unknown as RoomState;
+
+    withGameGlobals(() => runSpawn(state));
+
+    expect(spawned?.memory).toMatchObject({ role: CreepRole.BUILDER, workParts: 7 });
+    expect(spawned?.body.filter((part) => part === WORK)).toHaveLength(7);
+    expect(spawned?.body.filter((part) => part === CARRY)).toHaveLength(1);
+  });
 });

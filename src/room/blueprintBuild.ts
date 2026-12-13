@@ -8,15 +8,19 @@ export function resetBlueprintBuildCache(): void {
   idleSignatures.clear();
 }
 
+export function blocksBlueprintConstruction(planned: BuildableStructureConstant, existing: StructureConstant, owned: boolean): boolean {
+  if (existing === STRUCTURE_ROAD) return planned !== STRUCTURE_CONTAINER && planned !== STRUCTURE_RAMPART;
+  if (existing === STRUCTURE_CONTAINER) return planned !== STRUCTURE_ROAD && planned !== STRUCTURE_RAMPART;
+  if (planned === STRUCTURE_RAMPART) return !owned || existing === STRUCTURE_WALL;
+  return existing !== STRUCTURE_RAMPART || !owned;
+}
+
 /** 统一增量蓝图施工：每房每 tick 最多执行一个建造或退役动作，完工后签名短路跳过全量扫描。 */
 export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): void {
   const { room, structures, containers, roads, constructionSites, hostiles } = state;
   const rcl = room.controller?.level ?? 0;
   // 固定蓝图优先于 manualLayout，仅无蓝图房间受 manualLayout 约束。
   if (!room.controller?.my || hostiles.length > 0 || rcl <= 0) return;
-
-  const sig = `${rcl}:${structures.length}:${containers.length}:${roads?.length ?? 0}:${constructionSites.length}:${hostiles.length}`;
-  if (idleSignatures.get(room.name) === sig) return;
 
   const compiled = compileBlueprint(blueprint, rcl);
   const builtKeys = new Set<string>();
@@ -38,9 +42,15 @@ export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): v
   const mySites = constructionSites.filter((s) => s.my);
   const siteKeys = new Set(mySites.map((s) => typedCoordKey(s.structureType, s.pos)));
   const siteTiles = new Set(mySites.map((s) => coordKey(s.pos)));
+  const sig = `${rcl}:${[...builtKeys].sort().join("|")}:${[...siteKeys].sort().join("|")}`;
+  if (idleSignatures.get(room.name) === sig) return;
 
   let waitingGate = false;
-  for (const item of compiled.items) {
+  const orderedItems = [
+    ...compiled.items.filter((item) => item.type === STRUCTURE_RAMPART),
+    ...compiled.items.filter((item) => item.type !== STRUCTURE_RAMPART),
+  ];
+  for (const item of orderedItems) {
     const tKey = typedCoordKey(item.type, item);
     if (builtKeys.has(tKey) || siteKeys.has(tKey)) continue;
 
@@ -74,11 +84,9 @@ export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): v
     }
     if (siteTiles.has(tile)) return;
 
-    const blocker = room.lookForAt(LOOK_STRUCTURES, item.x, item.y).find((s) => {
-      if (s.structureType === STRUCTURE_ROAD) return item.type !== STRUCTURE_CONTAINER && item.type !== STRUCTURE_RAMPART;
-      if (s.structureType === STRUCTURE_CONTAINER) return item.type !== STRUCTURE_ROAD && item.type !== STRUCTURE_RAMPART;
-      return s.structureType !== STRUCTURE_RAMPART || !s.my;
-    });
+    const blocker = room
+      .lookForAt(LOOK_STRUCTURES, item.x, item.y)
+      .find((structure) => blocksBlueprintConstruction(item.type, structure.structureType, "my" in structure && structure.my));
     if (blocker) {
       if ("my" in blocker && !blocker.my) blocker.destroy();
       return;

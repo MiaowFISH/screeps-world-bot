@@ -1,7 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { CreepRole } from "../src/types";
-import { FIXED_BUILDER_BODY, FIXED_MINER_BODY, FIXED_UPGRADER_BODY, getBodyCost, getCarrierBody, getCreepBody, getRoadMoveParts } from "../src/utils/body";
+import {
+  FIXED_BUILDER_BODY,
+  FIXED_MINER_BODY,
+  FIXED_UPGRADER_BODY,
+  getBodyCost,
+  getBuilderBody,
+  getCarrierBody,
+  getCreepBody,
+  getRoadMoveParts,
+} from "../src/utils/body";
 
 describe("getBodyCost & getRoadMoveParts", () => {
   it("sums Screeps body part costs accurately", () => {
@@ -22,6 +31,14 @@ describe("getCarrierBody", () => {
     expect(getCarrierBody(6, 3, 450)).toEqual([CARRY, CARRY, CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE]);
     expect(getCarrierBody(8, 4, 300)).toEqual([CARRY, CARRY, CARRY, CARRY, MOVE, MOVE]);
     expect(getCarrierBody(6, 3, 50)).toEqual([]);
+  });
+});
+
+describe("getBuilderBody", () => {
+  it("prioritizes requested WORK while keeping one CARRY and low MOVE", () => {
+    expect(getBuilderBody(1300, 10)).toEqual([...Array.from({ length: 10 }, () => WORK), CARRY, MOVE, MOVE, MOVE]);
+    expect(getBodyCost(getBuilderBody(800, 50))).toBe(750);
+    expect(getBuilderBody(150, 1)).toEqual([]);
   });
 });
 

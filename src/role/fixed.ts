@@ -150,7 +150,7 @@ function runStationaryBuilder(creep: Creep, state: RoomState, logistics: Logisti
   }
   if (!moveToTile(creep, station.pos)) return;
   const energy = creep.store[RESOURCE_ENERGY];
-  if (energy <= creep.getActiveBodyparts(WORK) * BUILD_POWER && creep.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+  if (!logistics.workers.has("supplier") && energy <= creep.getActiveBodyparts(WORK) * BUILD_POWER && creep.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
     const depot = station.depots.find((d) => depotStock(d, logistics) > 0);
     if (depot) withdrawDepot(creep, depot, logistics);
   }
@@ -158,14 +158,21 @@ function runStationaryBuilder(creep: Creep, state: RoomState, logistics: Logisti
   else creep.say("⏳");
 }
 
-function runBuilderCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
-  const primary = logistics.workers.get("builder-carrier")?.[0];
-  if ((primary && primary !== creep) || logistics.builderStations.length === 0 || (!logistics.hub && !logistics.storage)) {
+function runBuilderSupplier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
+  const suppliers = logistics.workers.get("supplier") ?? [];
+  const supplierIndex = suppliers.indexOf(creep);
+  if (supplierIndex < 0 || supplierIndex >= logistics.supplierTargetCount || (!logistics.hub && !logistics.storage)) {
     return retireFixedCreep(creep, state, logistics);
   }
+  if (logistics.builderStations.length === 0) return void park(creep, state);
   if (creep.store[RESOURCE_ENERGY] > 0) {
     const target = logistics.builderStations
-      .filter((s) => !logistics.builderSupplyClaims.has(s.builder.id))
+      .filter(
+        (s) =>
+          !logistics.builderSupplyClaims.has(s.builder.id) &&
+          s.builder.store.getFreeCapacity(RESOURCE_ENERGY) > 0 &&
+          s.builder.store[RESOURCE_ENERGY] <= s.builder.getActiveBodyparts(WORK) * BUILD_POWER,
+      )
       .sort(
         (a, b) =>
           Number(a.builder.store.getFreeCapacity(RESOURCE_ENERGY) === 0) - Number(b.builder.store.getFreeCapacity(RESOURCE_ENERGY) === 0) ||
@@ -432,7 +439,7 @@ export function runFixedRole(creep: Creep, state: RoomState): boolean {
   if (job === "mine-carrier" || job === "mine-relief-carrier") return (runMineCarrier(creep, state, logistics), true);
   if (job === "hub-carrier") return (runHubCarrier(creep, state, logistics), true);
   if (job === "controller-carrier") return (runControllerCarrier(creep, state, logistics), true);
-  if (job === "builder-carrier") return (runBuilderCarrier(creep, state, logistics), true);
+  if (job === "supplier" || job === "builder-carrier") return (runBuilderSupplier(creep, state, logistics), true);
   if (job === "tower-carrier") return (runTowerCarrier(creep, state, logistics), true);
   if (creep.memory.role === CreepRole.BUILDER && (logistics.hub || logistics.storage)) return (runStationaryBuilder(creep, state, logistics), true);
   return false;

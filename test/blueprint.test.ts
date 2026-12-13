@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { blueprintRoadKeys, compileBlueprint, getRoomBlueprint, ROOM_BLUEPRINTS } from "../src/blueprints";
-import { nextBlueprintProject, resetBlueprintBuildCache, runBlueprintBuild } from "../src/room/blueprintBuild";
+import { blocksBlueprintConstruction, nextBlueprintProject, resetBlueprintBuildCache, runBlueprintBuild } from "../src/room/blueprintBuild";
 import type { RoomState } from "../src/room/roomState";
 import { coordKey, typedCoordKey } from "../src/utils/coord";
 
@@ -28,7 +28,7 @@ describe("incremental room blueprints", () => {
     expect(rcl5.roadKeys.has("18,24")).toBe(true);
   });
 
-  it("compiles E27S57 incrementally from RCL1 to RCL4", () => {
+  it("compiles E27S57 incrementally from RCL1 to RCL5", () => {
     const bp = getRoomBlueprint("E27S57")!;
     const countType = (rcl: number, type: BuildableStructureConstant) => compileBlueprint(bp, rcl).items.filter((i) => i.type === type).length;
 
@@ -39,6 +39,26 @@ describe("incremental room blueprints", () => {
     expect(countType(3, "tower")).toBe(1);
     expect(countType(4, "extension")).toBe(20);
     expect(countType(4, "storage")).toBe(1);
+    expect(countType(5, "extension")).toBe(30);
+    expect(countType(5, "tower")).toBe(2);
+    expect(countType(5, "rampart")).toBe(3);
+
+    const rcl5 = compileBlueprint(bp, 5);
+    expect(rcl5.roadKeys.has("23,29")).toBe(true);
+    expect(rcl5.roadKeys.has("24,30")).toBe(true);
+    expect(rcl5.roadKeys.has("25,31")).toBe(true);
+    expect(rcl5.items.filter((item) => item.type === "tower").map(coordKey)).toEqual(["23,27", "23,19"]);
+    expect(rcl5.items.filter((item) => item.type === "rampart").map(coordKey)).toEqual(["23,19", "24,23", "23,27"]);
+    expect(nextBlueprintProject(bp, 5, compileBlueprint(bp, 4).allowedTypedKeys)).toEqual({ type: "road", x: 23, y: 29 });
+  });
+
+  it("allows ramparts over owned spawns and towers while respecting blocked tiles", () => {
+    expect(blocksBlueprintConstruction("rampart", "spawn", true)).toBe(false);
+    expect(blocksBlueprintConstruction("rampart", "tower", true)).toBe(false);
+    expect(blocksBlueprintConstruction("rampart", "extension", true)).toBe(false);
+    expect(blocksBlueprintConstruction("rampart", "tower", false)).toBe(true);
+    expect(blocksBlueprintConstruction("rampart", "constructedWall", false)).toBe(true);
+    expect(blocksBlueprintConstruction("extension", "spawn", true)).toBe(true);
   });
 
   it("holds afterRoad rampart until the road on the same tile is built", () => {
@@ -54,6 +74,61 @@ describe("incremental room blueprints", () => {
     built.add("road:18,24");
     const second = nextBlueprintProject(bp, 5, built, new Set(["18,24"]));
     expect(second).toMatchObject({ type: "rampart", x: 18, y: 24 });
+  });
+
+  it("rebuilds an expired planned rampart over its surviving tower", () => {
+    const bp = getRoomBlueprint("E28S57")!;
+    const target = { type: STRUCTURE_RAMPART, x: 25, y: 21 };
+    const items = compileBlueprint(bp, 5).items;
+    const built = items
+      .filter((item) => item.type !== STRUCTURE_ROAD && item.type !== STRUCTURE_CONTAINER)
+      .map((item) => ({
+        structureType: item.type,
+        pos: { x: item.x, y: item.y },
+        my: true,
+        isActive: () => true,
+      }));
+    const containers = items.filter((item) => item.type === STRUCTURE_CONTAINER).map((item) => ({ pos: { x: item.x, y: item.y } }) as StructureContainer);
+    const roads = items.filter((item) => item.type === STRUCTURE_ROAD).map((item) => ({ pos: { x: item.x, y: item.y } }) as StructureRoad);
+    const created: BuildableStructureConstant[] = [];
+    const room = {
+      name: "E28S57",
+      controller: { my: true, level: 5 },
+      lookForAt: (_type: string, x: number, y: number) => built.filter((structure) => structure.pos.x === x && structure.pos.y === y),
+      createConstructionSite: (_x: number, _y: number, type: BuildableStructureConstant) => {
+        created.push(type);
+        return OK;
+      },
+    };
+    const state = {
+      room,
+      structures: built,
+      containers,
+      roads,
+      constructionSites: [],
+      hostiles: [],
+    } as unknown as RoomState;
+
+    resetBlueprintBuildCache();
+    vi.stubGlobal("CONTROLLER_STRUCTURES", { extension: { 5: 30 }, tower: { 5: 2 } });
+    vi.stubGlobal("LOOK_STRUCTURES", "structure");
+    try {
+      runBlueprintBuild(state, bp);
+      const rampartIndex = built.findIndex(
+        (structure) => structure.structureType === target.type && structure.pos.x === target.x && structure.pos.y === target.y,
+      );
+      expect(rampartIndex).toBeGreaterThanOrEqual(0);
+
+      built.splice(rampartIndex, 1);
+      built.push({ structureType: STRUCTURE_WALL, pos: { x: 1, y: 1 }, my: true, isActive: () => true });
+      state.structures = built as unknown as RoomState["structures"];
+      runBlueprintBuild(state, bp);
+
+      expect(created).toEqual([STRUCTURE_RAMPART]);
+      expect(built.some((structure) => structure.structureType === STRUCTURE_TOWER && structure.pos.x === target.x && structure.pos.y === target.y)).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("exposes planned road keys and keeps every room blueprint duplicate-free per type/tile", () => {

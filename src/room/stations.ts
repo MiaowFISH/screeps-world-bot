@@ -5,21 +5,12 @@ import { pickBuildTargetId } from "./build.js";
 import { findBlockingStructures, type RoomState } from "./roomState.js";
 
 export const BUILDER_WORK_RANGE = 3;
-const DUAL_BUILDER_PROGRESS = 5000;
 
 export interface BuilderStation {
   builder: Creep;
   pos: Coord;
   site: ConstructionSite;
   depots: Array<StructureContainer | StructureStorage>;
-}
-
-/** 仅统计当前未达 RCL 上限或已放置的己方工地，大工程（剩余进度 ≥ 5000）允许双 Builder 并行。 */
-export function targetBuilderCount(sites: readonly ConstructionSite[]): number {
-  if (sites.length === 0) return 0;
-  let remaining = 0;
-  for (const site of sites) remaining += Math.max(0, site.progressTotal - site.progress);
-  return remaining >= DUAL_BUILDER_PROGRESS ? 2 : 1;
 }
 
 const portCache = new WeakMap<RoomBlueprint, ReadonlySet<string>>();

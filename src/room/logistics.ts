@@ -1,20 +1,20 @@
 import { getRoomBlueprint, MINE_JOBS, UPGRADE_JOBS, type MineJob, type RoomBlueprint } from "../blueprints/index.js";
 import { CreepRole, type LogisticsJob } from "../types.js";
 import {
-  FIXED_BUILDER_BODY,
-  FIXED_BUILDER_ENERGY,
   FIXED_MINER_BODY,
   FIXED_MINER_ENERGY,
   FIXED_UPGRADER_BODY,
   FIXED_UPGRADER_ENERGY,
   getBodyCost,
+  getBuilderBody,
   getCarrierBody,
   getCreepBody,
 } from "../utils/body.js";
 import { sameCoord, type Coord } from "../utils/coord.js";
+import { calculateBuilderDemand, targetSupplierCount, type BuilderDemand } from "./buildDemand.js";
 import { SPAWN_ENERGY_RESERVE, TOWER_ENERGY_PRIORITY_THRESHOLD } from "./energy.js";
 import type { RoomState } from "./roomState.js";
-import { planBuilderStations, targetBuilderCount, type BuilderStation } from "./stations.js";
+import { planBuilderStations, type BuilderStation } from "./stations.js";
 import { TOWER_DEFENSE_REPAIR_MIN_ENERGY, TOWER_REPAIR_MIN_ENERGY, decayRepairEnergy, getDefenseRepairCap, hasDefenseRepairBacklog } from "./tower.js";
 
 export { BUILDER_WORK_RANGE } from "./stations.js";
@@ -32,6 +32,7 @@ const CARRIER_LEAD: Readonly<Record<string, number>> = {
   "hub-carrier": 30,
   "mine-carrier": 75,
   "mine-relief-carrier": 0,
+  supplier: 45,
   "builder-carrier": 45,
   "controller-carrier": 75,
 };
@@ -40,14 +41,14 @@ export function targetCarrierCarry(blueprint: RoomBlueprint, job: LogisticsJob |
   if (job === "mine-carrier") return blueprint.mineCarrierCarry ?? 6;
   if (job === "mine-relief-carrier") return 6;
   if (job === "hub-carrier") return 4;
-  if (job === "builder-carrier") return blueprint.separateHubCarrier ? 8 : 6;
+  if (job === "supplier" || job === "builder-carrier") return 6;
   if (job === "controller-carrier") return 8;
   if (job === "tower-carrier") return 4;
   return 0;
 }
 
 export function isUnderSpecCarrier(creep: Creep, blueprint: RoomBlueprint): boolean {
-  if (creep.memory.role !== CreepRole.CARRIER) return false;
+  if (creep.memory.role !== CreepRole.CARRIER && creep.memory.role !== CreepRole.SUPPLIER) return false;
   if (creep.memory.towerCarrierRetiring === true) return true;
   const job = creep.memory.logisticsJob;
   if (job === "tower-carrier" && Boolean(blueprint.controllerTower || blueprint.mineTower)) return true;
@@ -63,7 +64,10 @@ export interface LogisticsState {
   controllerBox?: StructureContainer;
   mines: Partial<Record<MineJob, { source: Source; box: StructureContainer }>>;
   builderSites: ConstructionSite[];
+  builderDemand: BuilderDemand;
   builderLimit: number;
+  supplierTargetCount: number;
+  pendingSupplierCount: number;
   builderStations: BuilderStation[];
   mineHaulRelief: boolean;
   controllerNeedsDelivery: boolean;
@@ -80,13 +84,21 @@ export interface LogisticsState {
 
 /** 兼容线上旧 E27S57 Creep：自动将 westJob 迁移为统一 logisticsJob。 */
 function normalizeLegacyJob(memory: CreepMemory): LogisticsJob | undefined {
+  if (memory.logisticsJob === "builder-carrier") {
+    memory.role = CreepRole.SUPPLIER;
+    return (memory.logisticsJob = "supplier");
+  }
   if (memory.logisticsJob) return memory.logisticsJob;
   const legacy = memory.westJob;
   if (!legacy) return undefined;
   delete memory.westJob;
   if (legacy === "miner" && memory.logisticsMine) return (memory.logisticsJob = memory.logisticsMine);
-  if (legacy === "mine-carrier" || legacy === "hub-carrier" || legacy === "builder-carrier" || legacy === "controller-carrier") {
+  if (legacy === "mine-carrier" || legacy === "hub-carrier" || legacy === "controller-carrier") {
     return (memory.logisticsJob = legacy);
+  }
+  if (legacy === "builder-carrier") {
+    memory.role = CreepRole.SUPPLIER;
+    return (memory.logisticsJob = "supplier");
   }
   return undefined;
 }
@@ -119,8 +131,8 @@ function reuseSpareCarriers(
   starved: boolean,
 ): void {
   const jobs: LogisticsJob[] = blueprint.separateHubCarrier
-    ? ["hub-carrier", "mine-carrier", "builder-carrier", "controller-carrier"]
-    : ["mine-carrier", "builder-carrier", "mine-relief-carrier", "controller-carrier"];
+    ? ["hub-carrier", "mine-carrier", "controller-carrier"]
+    : ["mine-carrier", "mine-relief-carrier", "controller-carrier"];
 
   const all = state.creeps
     .filter(
@@ -145,7 +157,7 @@ function reuseSpareCarriers(
       if (!prev || (!needed[prev] && c.store.getUsedCapacity() === 0)) return true;
       const prevCrew = workers.get(prev) ?? [];
       if (prevCrew.length > 1 && prevCrew[0] !== c) return true;
-      return starved && (job === "hub-carrier" || job === "mine-carrier") && (prev === "builder-carrier" || prev === "controller-carrier");
+      return starved && (job === "hub-carrier" || job === "mine-carrier") && (prev === "supplier" || prev === "controller-carrier");
     });
     if (!candidate) continue;
 
@@ -185,9 +197,13 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   }
 
   const pending = new Set<LogisticsJob>();
+  let pendingSupplierCount = 0;
   for (const mem of state.spawningMemories) {
     const job = normalizeLegacyJob(mem);
-    if (job) pending.add(job);
+    if (job) {
+      pending.add(job);
+      if (job === "supplier") pendingSupplierCount += 1;
+    }
   }
 
   const workers = new Map<LogisticsJob, Creep[]>();
@@ -200,7 +216,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
       const list = workers.get(job);
       if (list) list.push(c);
       else workers.set(job, [c]);
-    } else if (c.memory.role === CreepRole.BUILDER) builders.push(c);
+    } else if (c.memory.role === CreepRole.BUILDER && c.getActiveBodyparts(WORK) > 0) builders.push(c);
     else if (c.memory.role === CreepRole.UPGRADER) freeUpgraders.push(c);
   }
 
@@ -218,10 +234,25 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     const stationary = job === "mine-east" || job === "mine-west" || job === "upgrade-east" || job === "upgrade-west";
     list.sort(stationary ? (a, b) => (a.ticksToLive ?? Infinity) - (b.ticksToLive ?? Infinity) || a.name.localeCompare(b.name) : compareByPartThenTtl(CARRY));
   }
-  builders.sort(compareByPartThenTtl(WORK));
+  builders.sort(
+    (a, b) =>
+      b.getActiveBodyparts(WORK) * (b.ticksToLive ?? CREEP_LIFE_TIME) - a.getActiveBodyparts(WORK) * (a.ticksToLive ?? CREEP_LIFE_TIME) ||
+      a.name.localeCompare(b.name),
+  );
 
   const builderSites = state.constructionSites.filter((s) => s.my);
-  const builderLimit = targetBuilderCount(builderSites);
+  const maxBuilderBody = getBuilderBody(state.room.energyCapacityAvailable, 50);
+  const maxBuilderWorkParts = maxBuilderBody.filter((part) => part === WORK).length;
+  const pendingBuilderWorkParts = state.spawningMemories.filter((memory) => memory.role === CreepRole.BUILDER).map((memory) => memory.workParts ?? 1);
+  const builderDemand = calculateBuilderDemand(
+    builderSites,
+    builders.map((builder) => ({ workParts: builder.getActiveBodyparts(WORK), ticksToLive: builder.ticksToLive })),
+    pendingBuilderWorkParts,
+    maxBuilderWorkParts,
+    maxBuilderBody.length * CREEP_SPAWN_TIME,
+  );
+  const builderLimit = builderDemand.activeBuilderLimit;
+  const supplierTargetCount = hub || storage ? targetSupplierCount(builderDemand.targetBuilderCount) : 0;
   const depots = [hub, northBox, storage].filter((d): d is StructureContainer | StructureStorage => d !== undefined);
   const builderStations = planBuilderStations(state, blueprint, builders, builderSites, builderLimit, depots);
 
@@ -256,7 +287,6 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
       "hub-carrier": Boolean(blueprint.separateHubCarrier && hub),
       "mine-carrier": MINE_JOBS.some((job) => Boolean(mines[job])),
       "mine-relief-carrier": mineHaulRelief && workers.has("mine-carrier"),
-      "builder-carrier": Boolean((hub || storage) && builderStations.length > 0),
       "controller-carrier": Boolean(controllerBox),
     },
     !hasBuffer,
@@ -270,7 +300,10 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     controllerBox,
     mines,
     builderSites,
+    builderDemand,
     builderLimit,
+    supplierTargetCount,
+    pendingSupplierCount,
     builderStations,
     mineHaulRelief,
     controllerNeedsDelivery,
@@ -290,7 +323,13 @@ export function refillAmount(stock: number, reserved: number, free: number): num
   return Math.max(0, Math.min(stock - reserved, free));
 }
 
-export function getLogisticsBody(blueprint: RoomBlueprint, role: CreepRole, job: LogisticsJob | undefined, budget: number): BodyPartConstant[] {
+export function getLogisticsBody(
+  blueprint: RoomBlueprint,
+  role: CreepRole,
+  job: LogisticsJob | undefined,
+  budget: number,
+  builderWorkParts = 50,
+): BodyPartConstant[] {
   if (job === "mine-east" || job === "mine-west") return budget >= FIXED_MINER_ENERGY ? [...FIXED_MINER_BODY] : getCreepBody(CreepRole.HARVESTER, budget);
   if (job === "upgrade-east" || job === "upgrade-west")
     return budget >= FIXED_UPGRADER_ENERGY ? [...FIXED_UPGRADER_BODY] : getCreepBody(CreepRole.UPGRADER, budget);
@@ -300,10 +339,10 @@ export function getLogisticsBody(blueprint: RoomBlueprint, role: CreepRole, job:
   }
   if (job === "mine-relief-carrier") return getCarrierBody(6, 3, budget);
   if (job === "hub-carrier") return getCarrierBody(4, 4, budget);
-  if (job === "builder-carrier") return getCarrierBody(blueprint.separateHubCarrier ? 8 : 6, blueprint.separateHubCarrier ? 4 : 6, budget);
+  if (job === "supplier" || job === "builder-carrier" || role === CreepRole.SUPPLIER) return getCarrierBody(8, 4, budget);
   if (job === "controller-carrier") return getCarrierBody(8, 4, budget);
   if (job === "tower-carrier") return getCarrierBody(4, 2, budget);
-  if (role === CreepRole.BUILDER) return budget >= FIXED_BUILDER_ENERGY ? [...FIXED_BUILDER_BODY] : getCreepBody(CreepRole.BUILDER, budget);
+  if (role === CreepRole.BUILDER) return getBuilderBody(budget, builderWorkParts);
   return getCreepBody(role, budget);
 }
 
@@ -315,7 +354,7 @@ interface Assignment {
 }
 
 function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment | undefined {
-  const { blueprint, workers, pending, mines, hub, storage, controllerBox, builderStations, builderLimit, towerSupply } = logistics;
+  const { blueprint, workers, pending, mines, hub, storage, controllerBox, builderDemand, supplierTargetCount, pendingSupplierCount, towerSupply } = logistics;
   const availableMines = MINE_JOBS.filter((job) => Boolean(mines[job]));
   const hasBuffer = Boolean((hub && hub.store[RESOURCE_ENERGY] > 0) || (storage && storage.store[RESOURCE_ENERGY] > 0));
   const stockedMine = availableMines.some((job) => (mines[job]?.box.store[RESOURCE_ENERGY] ?? 0) > 0);
@@ -363,16 +402,12 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
     if (!hasUpgrader) return { role: CreepRole.UPGRADER };
   }
 
-  const activeBuilders =
-    logistics.builders.filter((b) => b.getActiveBodyparts(WORK) > 0).length + state.spawningMemories.filter((m) => m.role === CreepRole.BUILDER).length;
-  if (builderLimit > 0 && activeBuilders < builderLimit) return { role: CreepRole.BUILDER };
-  if (
-    builderStations.length > 0 &&
-    (hub || storage) &&
-    needsJob(workers, pending, "builder-carrier", CARRIER_LEAD["builder-carrier"], targetCarrierCarry(blueprint, "builder-carrier"))
-  ) {
-    return { role: CreepRole.CARRIER, job: "builder-carrier" };
+  const suppliers = workers.get("supplier") ?? [];
+  const supplierReplacementDue = pendingSupplierCount === 0 && suppliers.some((supplier) => (supplier.ticksToLive ?? Infinity) <= CARRIER_LEAD.supplier);
+  if (supplierTargetCount > 0 && (suppliers.length + pendingSupplierCount < supplierTargetCount || supplierReplacementDue)) {
+    return { role: CreepRole.SUPPLIER, job: "supplier" };
   }
+  if (builderDemand.buildersToSpawn > 0) return { role: CreepRole.BUILDER };
   if (
     logistics.mineHaulRelief &&
     mineCarrierReady &&
@@ -407,7 +442,8 @@ export function runLogisticsSpawn(state: RoomState): boolean {
 
   const { role, job, source, emergency } = assignment;
   const available = state.room.energyAvailable;
-  const body = getLogisticsBody(logistics.blueprint, role, job, emergency ? available : capacity);
+  const builderWorkParts = role === CreepRole.BUILDER ? logistics.builderDemand.workPartsToSpawn : 50;
+  const body = getLogisticsBody(logistics.blueprint, role, job, emergency ? available : capacity, builderWorkParts);
   const cost = getBodyCost(body);
   state.spawnReserve = Math.max(state.spawnReserve, cost);
 
@@ -416,6 +452,7 @@ export function runLogisticsSpawn(state: RoomState): boolean {
 
   const memory: CreepMemory = { role, room: state.room.name };
   if (job) memory.logisticsJob = job;
+  if (role === CreepRole.BUILDER) memory.workParts = body.filter((part) => part === WORK).length;
   if (source) {
     memory.sourceId = source.id;
     memory.workParts = body.filter((p) => p === WORK).length;

@@ -8,6 +8,7 @@ export type LogisticsJob =
   | "mine-relief-carrier"
   | "hub-carrier"
   | "builder-carrier"
+  | "supplier"
   | "tower-carrier";
 
 declare global {
@@ -86,4 +87,5 @@ export enum CreepRole {
   UPGRADER = "Upgrader",
   HARVESTER = "Harvester",
   CARRIER = "Carrier",
+  SUPPLIER = "Supplier",
 }

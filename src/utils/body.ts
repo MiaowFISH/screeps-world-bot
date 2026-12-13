@@ -37,6 +37,19 @@ export const FIXED_MINER_ENERGY = getBodyCost(FIXED_MINER_BODY);
 export const FIXED_BUILDER_BODY: readonly BodyPartConstant[] = [...repeat(WORK, 5), ...repeat(CARRY, 2), ...repeat(MOVE, 4)];
 export const FIXED_BUILDER_ENERGY = getBodyCost(FIXED_BUILDER_BODY);
 
+/** 施工位由 Supplier 补能，Builder 用 1 个 CARRY 作缓冲，每 4 个非 MOVE 配 1 个 MOVE。 */
+export function getBuilderBody(energy: number, workParts: number): BodyPartConstant[] {
+  const maxWorkParts = Math.min(49, Math.max(0, Math.floor(workParts)));
+  for (let work = maxWorkParts; work > 0; work -= 1) {
+    const carry = 1;
+    const move = Math.ceil((work + carry) / 4);
+    if (work + carry + move > 50) continue;
+    const body = [...repeat(WORK, work), CARRY, ...repeat(MOVE, move)];
+    if (getBodyCost(body) <= energy) return body;
+  }
+  return [];
+}
+
 export const FIXED_UPGRADER_BODY: readonly BodyPartConstant[] = [...repeat(WORK, 5), CARRY, ...repeat(MOVE, 3)];
 export const FIXED_UPGRADER_ENERGY = getBodyCost(FIXED_UPGRADER_BODY);
 
