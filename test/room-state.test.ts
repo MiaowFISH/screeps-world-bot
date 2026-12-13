@@ -51,6 +51,21 @@ describe("collectCountedMemories", () => {
 
     expect(collectCountedMemories(creeps, [pendingMemory])).toEqual([pendingMemory]);
   });
+
+  it("excludes manually controlled creeps from automatic role counts", () => {
+    const automatic = { role: CreepRole.BUILDER };
+    const manual = { role: CreepRole.BUILDER, controlMode: "manual" as const };
+
+    expect(
+      collectCountedMemories(
+        [
+          { spawning: false, memory: automatic },
+          { spawning: false, memory: manual },
+        ],
+        [manual],
+      ),
+    ).toEqual([automatic]);
+  });
 });
 
 describe("harvester source reservation across spawning", () => {

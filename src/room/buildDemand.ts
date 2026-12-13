@@ -48,7 +48,9 @@ export function calculateBuilderDemand(
   const totalCapacity = coveredProgress + orderedBuilders.slice(activeBuilderLimit).reduce((total, builder) => total + builderCapacity(builder), 0);
   const capacityDeficit = Math.ceil(Math.max(0, remainingProgress - totalCapacity) / lifetimeWork);
   const availableWorkParts = Math.max(0, maxWorkParts - activeWorkParts - pendingWorkPartCount);
-  const workPartsToSpawn = Math.min(capacityDeficit, availableWorkParts);
+  const minimumWorkParts = Math.min(5, Math.max(1, maxWorkParts));
+  const workPartsToSpawn =
+    capacityDeficit > 0 && availableWorkParts >= minimumWorkParts ? Math.min(availableWorkParts, Math.max(minimumWorkParts, capacityDeficit)) : 0;
   const buildersToSpawn = workPartsToSpawn > 0 ? 1 : 0;
   const targetBuilderCount = activeBuilderLimit + spawningWorkParts.length + buildersToSpawn;
 

@@ -138,6 +138,7 @@ function reuseSpareCarriers(
     .filter(
       (c) =>
         !c.spawning &&
+        c.memory.controlMode !== "manual" &&
         c.room.name === state.room.name &&
         c.memory.role === CreepRole.CARRIER &&
         c.getActiveBodyparts(CARRY) > 0 &&
@@ -199,6 +200,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   const pending = new Set<LogisticsJob>();
   let pendingSupplierCount = 0;
   for (const mem of state.spawningMemories) {
+    if (mem.controlMode === "manual") continue;
     const job = normalizeLegacyJob(mem);
     if (job) {
       pending.add(job);
@@ -210,7 +212,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   const builders: Creep[] = [];
   const freeUpgraders: Creep[] = [];
   for (const c of state.creeps) {
-    if (c.spawning) continue;
+    if (c.spawning || c.memory.controlMode === "manual") continue;
     const job = normalizeLegacyJob(c.memory);
     if (job) {
       const list = workers.get(job);
@@ -241,9 +243,11 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   );
 
   const builderSites = state.constructionSites.filter((s) => s.my);
-  const maxBuilderBody = getBuilderBody(state.room.energyCapacityAvailable, 50);
+  const maxBuilderBody = getBuilderBody(state.room.energyCapacityAvailable, 50, 1);
   const maxBuilderWorkParts = maxBuilderBody.filter((part) => part === WORK).length;
-  const pendingBuilderWorkParts = state.spawningMemories.filter((memory) => memory.role === CreepRole.BUILDER).map((memory) => memory.workParts ?? 1);
+  const pendingBuilderWorkParts = state.spawningMemories
+    .filter((memory) => memory.controlMode !== "manual" && memory.role === CreepRole.BUILDER)
+    .map((memory) => memory.workParts ?? 1);
   const builderDemand = calculateBuilderDemand(
     builderSites,
     builders.map((builder) => ({ workParts: builder.getActiveBodyparts(WORK), ticksToLive: builder.ticksToLive })),
@@ -329,6 +333,7 @@ export function getLogisticsBody(
   job: LogisticsJob | undefined,
   budget: number,
   builderWorkParts = 50,
+  builderMinimumWorkParts = 5,
 ): BodyPartConstant[] {
   if (job === "mine-east" || job === "mine-west") return budget >= FIXED_MINER_ENERGY ? [...FIXED_MINER_BODY] : getCreepBody(CreepRole.HARVESTER, budget);
   if (job === "upgrade-east" || job === "upgrade-west")
@@ -342,7 +347,7 @@ export function getLogisticsBody(
   if (job === "supplier" || job === "builder-carrier" || role === CreepRole.SUPPLIER) return getCarrierBody(8, 4, budget);
   if (job === "controller-carrier") return getCarrierBody(8, 4, budget);
   if (job === "tower-carrier") return getCarrierBody(4, 2, budget);
-  if (role === CreepRole.BUILDER) return getBuilderBody(budget, builderWorkParts);
+  if (role === CreepRole.BUILDER) return getBuilderBody(budget, builderWorkParts, builderMinimumWorkParts);
   return getCreepBody(role, budget);
 }
 
@@ -374,8 +379,8 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   }
   if (!hasBuffer && !stockedMine && !hasAnyMiner) {
     const mobile =
-      state.creeps.filter((c) => !c.spawning && c.memory.role === CreepRole.HARVESTER && !c.memory.logisticsJob).length +
-      state.spawningMemories.filter((m) => m.role === CreepRole.HARVESTER && !m.logisticsJob).length;
+      state.creeps.filter((c) => !c.spawning && c.memory.controlMode !== "manual" && c.memory.role === CreepRole.HARVESTER && !c.memory.logisticsJob).length +
+      state.spawningMemories.filter((m) => m.controlMode !== "manual" && m.role === CreepRole.HARVESTER && !m.logisticsJob).length;
     if (mobile === 0) return { role: CreepRole.HARVESTER, source: state.sources[0], emergency: true };
   }
   if (
@@ -443,7 +448,8 @@ export function runLogisticsSpawn(state: RoomState): boolean {
   const { role, job, source, emergency } = assignment;
   const available = state.room.energyAvailable;
   const builderWorkParts = role === CreepRole.BUILDER ? logistics.builderDemand.workPartsToSpawn : 50;
-  const body = getLogisticsBody(logistics.blueprint, role, job, emergency ? available : capacity, builderWorkParts);
+  const builderMinimumWorkParts = Math.min(5, logistics.builderDemand.workPartsToSpawn || 1);
+  const body = getLogisticsBody(logistics.blueprint, role, job, emergency ? available : capacity, builderWorkParts, builderMinimumWorkParts);
   const cost = getBodyCost(body);
   state.spawnReserve = Math.max(state.spawnReserve, cost);
 

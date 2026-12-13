@@ -8,17 +8,17 @@ describe("construction workforce demand", () => {
 
     expect(demand).toEqual({
       remainingProgress: 100_000,
-      workPartsToSpawn: 3,
-      buildersToSpawn: 1,
+      workPartsToSpawn: 0,
+      buildersToSpawn: 0,
       activeBuilderLimit: 1,
-      targetBuilderCount: 3,
+      targetBuilderCount: 2,
     });
   });
 
   it("replaces nearly expired builders only for uncovered work", () => {
     const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 1000 }], [{ workParts: 1, ticksToLive: 100 }], [], 10);
 
-    expect(demand.workPartsToSpawn).toBe(1);
+    expect(demand.workPartsToSpawn).toBe(5);
     expect(demand.buildersToSpawn).toBe(1);
     expect(demand.targetBuilderCount).toBe(2);
   });
@@ -29,6 +29,13 @@ describe("construction workforce demand", () => {
     expect(demand.workPartsToSpawn).toBe(6);
     expect(demand.buildersToSpawn).toBe(1);
     expect(demand.targetBuilderCount).toBe(2);
+  });
+
+  it("waits for a minimum WORK batch when fewer parts remain in the room budget", () => {
+    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 1000 }], [{ workParts: 8, ticksToLive: 10 }], [], 10);
+
+    expect(demand.workPartsToSpawn).toBe(0);
+    expect(demand.buildersToSpawn).toBe(0);
   });
 
   it("returns no workforce for an empty queue and sizes suppliers four builders at a time", () => {

@@ -154,10 +154,13 @@ describe("unified fixed logistics", () => {
       getActiveBodyparts: (p: BodyPartConstant) => (p === CARRY ? 8 : p === MOVE ? 4 : 0),
     } as unknown as Creep;
     const legacyBuilderCarrier = makeCrew(CreepRole.CARRIER, "builder-carrier", 6);
+    const manualLegacyCarrier = makeCrew(CreepRole.CARRIER, "mine-carrier", 8);
+    manualLegacyCarrier.name = "manual-carrier";
+    manualLegacyCarrier.memory = { role: CreepRole.CARRIER, westJob: "mine-carrier", controlMode: "manual" } as CreepMemory;
 
     const state = {
       room: { name: "E27S57", controller: { my: true, level: 4 }, memory: {}, storage: undefined, getTerrain: () => ({ get: () => 0 }) },
-      creeps: [legacyMiner, spareCarrier, legacyBuilderCarrier],
+      creeps: [legacyMiner, spareCarrier, legacyBuilderCarrier, manualLegacyCarrier],
       sources: [{ id: "s1", pos: { x: 8, y: 21 } }],
       structures: [],
       constructionSites: [],
@@ -181,6 +184,8 @@ describe("unified fixed logistics", () => {
     expect(logistics.workers.get("mine-west")).toEqual([legacyMiner]);
     expect(legacyBuilderCarrier.memory).toMatchObject({ role: CreepRole.SUPPLIER, logisticsJob: "supplier" });
     expect(logistics.workers.get("supplier")).toEqual([legacyBuilderCarrier]);
+    expect(manualLegacyCarrier.memory).toEqual({ role: CreepRole.CARRIER, westJob: "mine-carrier", controlMode: "manual" });
+    expect(logistics.workers.get("mine-carrier")).toBeUndefined();
     // 空闲 Carrier 被优先借调到最高优先级的空缺岗位 hub-carrier。
     expect(spareCarrier.memory.logisticsJob).toBe("hub-carrier");
   });

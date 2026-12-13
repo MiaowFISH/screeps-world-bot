@@ -61,6 +61,7 @@ declare global {
 
   interface CreepMemory {
     role?: string;
+    controlMode?: "manual";
     logisticsJob?: LogisticsJob;
     logisticsMine?: MineJob;
     logisticsCargoMine?: MineJob;

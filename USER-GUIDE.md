@@ -62,6 +62,66 @@ curl -H "X-Token: <token>" http://100.98.76.83:21025/api/user/memory
 - 私有服日志在服务器 `/root/screeps-world-server/logs/`。
 - MMO 用游戏内控制台或 Memory 查看。
 
+## 手动控制 Creep
+
+`Memory.creeps` 中每只 Creep 都可以设置 `controlMode`。设为 `"manual"` 后，bot 会跳过该单位的角色逻辑、孤儿迁房和物流岗位改派，也不会把它计入自动岗位需求。自动系统可能会为仍有缺口的岗位补充其他 Creep。
+
+该行为需要运行已包含手动控制支持的 bot 版本。只修改 Memory 不会改变尚未更新的代码行为。
+
+在 Screeps 游戏内控制台输入以下表达式，将指定单位切换到手动控制：
+
+```js
+Memory.creeps["Builder_E27S57_84845382"].controlMode = "manual";
+```
+
+读取该单位的 Memory：
+
+```js
+Memory.creeps["Builder_E27S57_84845382"];
+```
+
+手动控制后，可以直接调用 Screeps 的 `Creep` API。例如让单位走到 E27S57 的坐标 `(25, 20)`：
+
+```js
+Game.creeps["Builder_E27S57_84845382"].moveTo(new RoomPosition(25, 20, "E27S57"));
+```
+
+控制台表达式每次只提交一次指令。需要持续移动或重复执行采集、建造等动作时，应按 tick 重复提交相应 API 调用。
+
+### 控制台表达式与 bot 脚本
+
+两种方式运行在同一个 Screeps 游戏环境中，都能访问 `Game`、`Memory` 和 Screeps API。主要区别是执行频率和保存位置：bot 的 `loop` 脚本每个 tick 自动运行，控制台表达式只运行一次；`Memory` 会跨 tick 保存，普通 JavaScript 变量不会。
+
+一个 tick 内先运行 bot 脚本，再运行控制台表达式。控制台表达式相当于追加在 bot 脚本末尾执行，因此同 tick 中的 API 指令可能与 bot 已提交的指令冲突。把单位切换为手动控制后，等待下一个 tick 再发手动动作，bot 就会先跳过该单位的自动逻辑。
+
+用控制台适合查看状态、修改 Memory 和临时下达动作。例如先设置 `controlMode`，等下一个 tick 后再执行 `moveTo`。通过 HTTP API 发送的 `expression` 也属于这类单次控制台表达式。
+
+持续或重复的行为应写入 bot 脚本，例如修改 `src/role/` 下对应角色的 `run(creep)` 逻辑。主循环会在每个 tick 调用角色逻辑，跨 tick 需要保留的数据写入 `creep.memory`。手动控制检查由主循环统一执行：
+
+```ts
+if (creep.spawning || creep.memory.controlMode === "manual") continue;
+getRoleRunner(creep.memory.role)?.(creep, state);
+```
+
+因此，给自动角色增加行为时，修改对应的 `run(creep, state)`；临时接管单只 Creep 时，设置 `controlMode` 并从控制台提交动作。改过 bot 脚本后，运行 `bun run build`，再按部署流程上传，新的角色行为会从后续 tick 开始执行。
+
+恢复自动控制时删除字段：
+
+```js
+delete Memory.creeps["Builder_E27S57_84845382"].controlMode;
+```
+
+也可以通过 Screeps HTTP API 提交控制台表达式。公开服请求示例：
+
+```bash
+curl -X POST "https://screeps.com/api/user/console" \
+  -H "X-Token: $SCREEPS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"expression":"Memory.creeps[\"Builder_E27S57_84845382\"].controlMode = \"manual\"","shard":"shard3"}'
+```
+
+`X-Token` 使用账号的 API token。请求体中的 `expression` 是游戏内控制台执行的 JavaScript，`shard` 指定目标 shard。响应中的 `insertedCount` 表示表达式已进入执行队列，不表示代码已经执行。表达式会在游戏 tick 中运行，可通过游戏内控制台读取 `Memory.creeps`，或用 `GET /api/user/memory?shard=shard3` 检查 Memory 更新。Memory 接口的 `data` 可能是 `gz:` 前缀的 gzip 数据。
+
 ## 私有服管理（管理员）
 
 SSH：

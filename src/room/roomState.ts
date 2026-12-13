@@ -85,9 +85,11 @@ export function collectCountedMemories(
 ): CreepMemory[] {
   const memories: CreepMemory[] = [];
   for (const creep of creeps) {
-    if (!creep.spawning) memories.push(creep.memory);
+    if (!creep.spawning && creep.memory.controlMode !== "manual") memories.push(creep.memory);
   }
-  for (const memory of spawningMemories) memories.push(memory);
+  for (const memory of spawningMemories) {
+    if (memory.controlMode !== "manual") memories.push(memory);
+  }
   return memories;
 }
 

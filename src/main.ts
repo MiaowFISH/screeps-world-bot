@@ -67,6 +67,7 @@ function handleOrphanCreeps(creeps: readonly Creep[], states: readonly RoomState
   const active = new Set(states.map((s) => s.room.name));
 
   for (const creep of creeps) {
+    if (creep.memory.controlMode === "manual") continue;
     if (active.has(creep.memory.room ?? creep.room.name)) continue;
     let target: string | undefined;
     let bestDistance = Infinity;
@@ -127,6 +128,7 @@ function runTick(): void {
   for (const state of states) {
     for (const creep of state.creeps) {
       if (creep.spawning) continue;
+      if (creep.memory.controlMode === "manual") continue;
       if (runFixedRole(creep, state)) continue;
       getRoleRunner(creep.memory.role)?.(creep, state);
     }
