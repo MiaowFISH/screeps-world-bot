@@ -517,4 +517,121 @@ describe("unified fixed logistics", () => {
     expect(runFixedRole(loadedMineCarrier, buildState(loadedMineCarrier, 1800))).toBe(true);
     expect(transfer).toHaveBeenCalledWith(southTower, RESOURCE_ENERGY);
   });
+
+  it("loads controller-carrier from storage when the north box cannot fill its remaining capacity", () => {
+    const withdraw = vi.fn<() => ScreepsReturnCode>(() => OK);
+    const storage = { id: "st", pos: { x: 29, y: 33 }, store: { [RESOURCE_ENERGY]: 50_000, getFreeCapacity: () => 950_000 } };
+    const carrier = {
+      id: "cc-1",
+      name: "Carrier_controller_8c",
+      spawning: false,
+      fatigue: 0,
+      body: [
+        { type: CARRY, hits: 100 },
+        { type: MOVE, hits: 100 },
+      ],
+      room: { name: "E28S57" },
+      pos: makePos(29, 33),
+      ticksToLive: 1200,
+      memory: { role: CreepRole.CARRIER, logisticsJob: "controller-carrier" } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 0, getUsedCapacity: () => 0, getFreeCapacity: () => 800 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === CARRY ? 8 : p === MOVE ? 4 : 0),
+      withdraw,
+    } as unknown as Creep;
+    const state = {
+      room: {
+        name: "E28S57",
+        controller: { my: true, level: 5 },
+        memory: {},
+        energyAvailable: 1800,
+        energyCapacityAvailable: 1800,
+        storage,
+        getTerrain: () => ({ get: () => 0 }),
+      },
+      creeps: [carrier],
+      sources: [],
+      structures: [],
+      constructionSites: [],
+      hostiles: [],
+      spawns: [{ name: "Spawn1", pos: { x: 27, y: 32 }, spawning: null, isActive: () => true }],
+      towers: [],
+      containers: [
+        { id: "north", pos: { x: 30, y: 31 }, store: { [RESOURCE_ENERGY]: 400 } },
+        { id: "controller", pos: { x: 25, y: 14 }, store: { [RESOURCE_ENERGY]: 800 } },
+        { id: "hub", pos: { x: 31, y: 32 }, store: { [RESOURCE_ENERGY]: 800 } },
+      ],
+      roads: [],
+      droppedEnergy: [],
+      droppedResources: [],
+      tombstones: [],
+      damagedStructures: [],
+      spawningMemories: [],
+    } as unknown as RoomState;
+    state.logistics = collectLogistics(state);
+
+    expect(runFixedRole(carrier, state)).toBe(true);
+    expect(withdraw).toHaveBeenCalledWith(storage, RESOURCE_ENERGY, 800);
+  });
+
+  it("tops up the north box to 800 before storing east-mine overflow", () => {
+    const transfer = vi.fn<() => ScreepsReturnCode>(() => OK);
+    const carrier = {
+      id: "mc-1",
+      name: "Carrier_mine_8c",
+      spawning: false,
+      fatigue: 0,
+      body: [
+        { type: CARRY, hits: 100 },
+        { type: MOVE, hits: 100 },
+      ],
+      room: { name: "E28S57" },
+      pos: makePos(30, 32),
+      ticksToLive: 1200,
+      memory: {
+        role: CreepRole.CARRIER,
+        logisticsJob: "mine-carrier",
+        logisticsCargoMine: "mine-east",
+      } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 800, getUsedCapacity: () => 800, getFreeCapacity: () => 0 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === CARRY ? 8 : p === MOVE ? 4 : 0),
+      transfer,
+    } as unknown as Creep;
+    const state = {
+      room: {
+        name: "E28S57",
+        controller: { my: true, level: 5 },
+        memory: {},
+        energyAvailable: 1800,
+        energyCapacityAvailable: 1800,
+        getTerrain: () => ({ get: () => 0 }),
+      },
+      creeps: [carrier],
+      sources: [
+        { id: "se", pos: { x: 34, y: 39 } },
+        { id: "sw", pos: { x: 31, y: 40 } },
+      ],
+      structures: [],
+      constructionSites: [],
+      hostiles: [],
+      spawns: [{ name: "Spawn1", pos: { x: 27, y: 32 }, spawning: null, isActive: () => true }],
+      towers: [],
+      containers: [
+        { id: "north", pos: { x: 30, y: 31 }, store: { [RESOURCE_ENERGY]: 400, getFreeCapacity: () => 1600 } },
+        { id: "controller", pos: { x: 25, y: 14 }, store: { [RESOURCE_ENERGY]: 800 } },
+        { id: "hub", pos: { x: 31, y: 32 }, store: { [RESOURCE_ENERGY]: 800, getFreeCapacity: () => 1200 } },
+        { id: "east", pos: { x: 35, y: 38 }, store: { [RESOURCE_ENERGY]: 0 } },
+        { id: "west", pos: { x: 30, y: 39 }, store: { [RESOURCE_ENERGY]: 0 } },
+      ],
+      roads: [],
+      droppedEnergy: [],
+      droppedResources: [],
+      tombstones: [],
+      damagedStructures: [],
+      spawningMemories: [],
+    } as unknown as RoomState;
+    state.logistics = collectLogistics(state);
+
+    expect(runFixedRole(carrier, state)).toBe(true);
+    expect(transfer).toHaveBeenCalledWith(expect.objectContaining({ id: "north" }), RESOURCE_ENERGY, 400);
+  });
 });

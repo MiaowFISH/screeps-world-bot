@@ -11,7 +11,7 @@ const HUB_RESERVE = 200;
 const SEPARATE_HUB_RESERVE = 400;
 const HUB_SURPLUS = 1000;
 const HUB_STOCK_TARGET = 800;
-const NORTH_STOCK_TARGET = 400;
+const NORTH_STOCK_TARGET = 800;
 const CONTROLLER_LOW_ENERGY = 350;
 const CONTROLLER_TOWER_DELIVERY = 70;
 const MINE_TOWER_REFILL_THRESHOLD = 800;
@@ -366,9 +366,13 @@ function runControllerCarrier(creep: Creep, state: RoomState, logistics: Logisti
   }
 
   if ((creep.ticksToLive ?? Infinity) < 19 && !emergency) return;
-  if (northBox && northBox.store[RESOURCE_ENERGY] >= Math.min(100, creep.store.getFreeCapacity(RESOURCE_ENERGY))) {
+  const northLoadAmount = Math.min(NORTH_STOCK_TARGET, creep.store.getFreeCapacity(RESOURCE_ENERGY));
+  if (northBox && northBox.store[RESOURCE_ENERGY] >= northLoadAmount) {
     if (moveToTile(creep, blueprint.northLoad ?? blueprint.controllerLoad)) creep.withdraw(northBox, RESOURCE_ENERGY);
     return;
+  }
+  if (northBox && storage && northBox.store[RESOURCE_ENERGY] < northLoadAmount && storage.store[RESOURCE_ENERGY] > HUB_SURPLUS) {
+    return void withdrawDepot(creep, storage, logistics, HUB_SURPLUS);
   }
   if (hub && (emergency ? hub.store[RESOURCE_ENERGY] > 0 : depotStock(hub, logistics) > 0))
     return void withdrawDepot(creep, hub, logistics, emergency ? 0 : undefined);
