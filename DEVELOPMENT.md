@@ -5,6 +5,7 @@
 - 本地：Bun，Node 24 LTS
 - 私有服：Node 24 LTS（`lts/krypton`），Screeps `4.3.3`
 - 公开世界：由 `screeps.com` 托管
+- 未特别指定环境时，房间数据和线上行为默认按公开世界 MMO 处理；私有服只用于明确指定的 staging 与回归。
 
 服务器 `.nvmrc` 必须是 `lts/krypton`。`lts/*` 会漂移到 Node 26，screeps 的 `isolated-vm` 原生模块不可用。
 

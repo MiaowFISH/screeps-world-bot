@@ -8,6 +8,7 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 
 - 私有开发服：`100.98.76.83:21025`，SSH `root@100.98.76.83`，部署目录 `/root/screeps-world-server`
 - 公开世界：`screeps.com`
+- 未特别说明时，房间、活动数据和线上行为默认指公开世界 MMO（`screeps.com`）；私有服需明确说明。
 - 本地包管理：Bun；服务器运行时：Node 24 LTS（`lts/krypton`）
 
 ## 快速命令

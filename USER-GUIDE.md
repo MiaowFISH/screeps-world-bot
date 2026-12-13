@@ -26,6 +26,8 @@ cp screeps.sample.json screeps.json
 - `default`：公开世界，填 token 和分支
 - `pserver`：私有服，填地址、token、用户名
 
+未特别说明环境时，房间和线上状态默认指 `default` 公开世界。私有服操作需明确指定 `pserver`。
+
 `screeps.json` 不要提交到 git。
 
 4. 验证：
