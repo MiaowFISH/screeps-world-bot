@@ -16,6 +16,10 @@ export interface RoomState {
   spawns: StructureSpawn[];
   towers: StructureTower[];
   containers: StructureContainer[];
+  links?: StructureLink[];
+  labs?: StructureLab[];
+  extractor?: StructureExtractor;
+  mineral?: Mineral;
   roads?: StructureRoad[];
   roadKeys?: ReadonlySet<string>;
   droppedEnergy: Resource[];
@@ -104,6 +108,9 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
   const spawns: StructureSpawn[] = [];
   const towers: StructureTower[] = [];
   const containers: StructureContainer[] = [];
+  const links: StructureLink[] = [];
+  const labs: StructureLab[] = [];
+  let extractor: StructureExtractor | undefined;
   const roads: StructureRoad[] = [];
   const roadKeys = new Set<string>();
   const blockingStructures: AnyStructure[] = [];
@@ -114,6 +121,9 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
       structures.push(s as AnyOwnedStructure);
       if (s.structureType === STRUCTURE_SPAWN) spawns.push(s as StructureSpawn);
       else if (s.structureType === STRUCTURE_TOWER) towers.push(s as StructureTower);
+      else if (s.structureType === STRUCTURE_LINK) links.push(s as StructureLink);
+      else if (s.structureType === STRUCTURE_LAB) labs.push(s as StructureLab);
+      else if (s.structureType === STRUCTURE_EXTRACTOR) extractor = s as StructureExtractor;
     }
     if (s.structureType === STRUCTURE_CONTAINER) containers.push(s as StructureContainer);
     else if (s.structureType === STRUCTURE_ROAD) {
@@ -131,6 +141,7 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
   const droppedResources = room.find(FIND_DROPPED_RESOURCES);
   const droppedEnergy = droppedResources.filter((r) => r.resourceType === RESOURCE_ENERGY && r.amount >= MIN_PICKUP_ENERGY);
   const tombstones = room.find(FIND_TOMBSTONES);
+  const mineral = typeof FIND_MINERALS !== "undefined" ? room.find(FIND_MINERALS)?.[0] : undefined;
   const spawningMemories = collectSpawningMemories(spawns, Memory.creeps);
 
   if (spawns.length > 0) {
@@ -156,6 +167,10 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
     spawns,
     towers,
     containers,
+    links,
+    labs,
+    extractor,
+    mineral,
     roads,
     roadKeys,
     droppedEnergy,

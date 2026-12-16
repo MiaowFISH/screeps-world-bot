@@ -23,17 +23,27 @@ export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): v
   if (!room.controller?.my || hostiles.length > 0 || rcl <= 0) return;
 
   const compiled = compileBlueprint(blueprint, rcl);
+  const retiredKeys = new Set(compiled.retired.map((r) => typedCoordKey(r.type, r)));
   const builtKeys = new Set<string>();
   const roadByKey = new Map<string, StructureRoad>();
   const towerByKey = new Map<string, StructureTower>();
+  const extensionByKey = new Map<string, StructureExtension>();
+  const containerByKey = new Map<string, StructureContainer>();
   let extensionCount = 0;
 
   for (const s of structures) {
     builtKeys.add(typedCoordKey(s.structureType, s.pos));
-    if (s.structureType === STRUCTURE_EXTENSION) extensionCount += 1;
-    else if (s.structureType === STRUCTURE_TOWER) towerByKey.set(coordKey(s.pos), s);
+    if (s.structureType === STRUCTURE_EXTENSION) {
+      extensionCount += 1;
+      extensionByKey.set(coordKey(s.pos), s as StructureExtension);
+    } else if (s.structureType === STRUCTURE_TOWER) {
+      towerByKey.set(coordKey(s.pos), s);
+    }
   }
-  for (const c of containers) builtKeys.add(typedCoordKey(STRUCTURE_CONTAINER, c.pos));
+  for (const c of containers) {
+    builtKeys.add(typedCoordKey(STRUCTURE_CONTAINER, c.pos));
+    containerByKey.set(coordKey(c.pos), c);
+  }
   for (const r of roads ?? []) {
     builtKeys.add(typedCoordKey(STRUCTURE_ROAD, r.pos));
     roadByKey.set(coordKey(r.pos), r);
@@ -68,7 +78,27 @@ export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): v
     if (roadOnTile && item.type !== STRUCTURE_CONTAINER && item.type !== STRUCTURE_RAMPART) return void roadOnTile.destroy();
 
     if (item.type === STRUCTURE_EXTENSION) {
-      if (mySites.some((s) => s.structureType === STRUCTURE_EXTENSION) || extensionCount >= (CONTROLLER_STRUCTURES.extension[rcl] ?? 0)) return;
+      if (mySites.some((s) => s.structureType === STRUCTURE_EXTENSION)) return;
+      if (extensionCount >= (CONTROLLER_STRUCTURES.extension[rcl] ?? 0)) {
+        const retiredExt = compiled.retired
+          .filter((r) => r.type === STRUCTURE_EXTENSION)
+          .map((r) => extensionByKey.get(coordKey(r)))
+          .find(Boolean);
+        if (retiredExt) retiredExt.destroy();
+        return;
+      }
+    }
+    if (item.type === STRUCTURE_CONTAINER) {
+      if (mySites.some((s) => s.structureType === STRUCTURE_CONTAINER)) return;
+      const maxContainers = CONTROLLER_STRUCTURES.container?.[rcl] ?? 5;
+      if (containers.length >= maxContainers) {
+        const retiredContainer = compiled.retired
+          .filter((r) => r.type === STRUCTURE_CONTAINER)
+          .map((r) => containerByKey.get(coordKey(r)))
+          .find(Boolean);
+        if (retiredContainer) retiredContainer.destroy();
+        return;
+      }
     }
     if (item.type === STRUCTURE_TOWER) {
       if (mySites.some((s) => s.structureType === STRUCTURE_TOWER)) return;
@@ -88,7 +118,9 @@ export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): v
       .lookForAt(LOOK_STRUCTURES, item.x, item.y)
       .find((structure) => blocksBlueprintConstruction(item.type, structure.structureType, "my" in structure && structure.my));
     if (blocker) {
-      if ("my" in blocker && !blocker.my) blocker.destroy();
+      if (("my" in blocker && !blocker.my) || retiredKeys.has(typedCoordKey(blocker.structureType, blocker.pos))) {
+        blocker.destroy();
+      }
       return;
     }
 

@@ -5,6 +5,7 @@ import * as HarvesterRole from "./role/harvester.js";
 import * as UpgraderRole from "./role/upgrader.js";
 import { planConstruction } from "./room/build.js";
 import { isRoomEnabled } from "./room/config.js";
+import { runRoomLinks } from "./room/link.js";
 import { parkedControllerCarrierTile } from "./room/logistics.js";
 import { collectRoomState, type RoomState } from "./room/roomState.js";
 import { runSpawn } from "./room/spawn.js";
@@ -121,6 +122,7 @@ function runTick(): void {
 
   for (const state of states) {
     for (const tower of state.towers) runTower(tower, state.hostiles, state.damagedStructures, state.defenseRepairCap);
+    runRoomLinks(state);
     planConstruction(state);
     runSpawn(state);
   }

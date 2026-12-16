@@ -9,6 +9,8 @@ import {
   getBuilderBody,
   getCarrierBody,
   getCreepBody,
+  getMineralCarrierBody,
+  getMineralMinerBody,
 } from "../utils/body.js";
 import { sameCoord, type Coord } from "../utils/coord.js";
 import { calculateBuilderDemand, targetSupplierCount, type BuilderDemand } from "./buildDemand.js";
@@ -35,15 +37,23 @@ const CARRIER_LEAD: Readonly<Record<string, number>> = {
   supplier: 45,
   "builder-carrier": 45,
   "controller-carrier": 75,
+  "mineral-carrier": 60,
 };
+const MINERAL_MINER_LEAD = 80;
+const MINERAL_WAREHOUSE_MIN_FREE = 5000;
+
+export function isSeparateHubCarrierActive(blueprint: RoomBlueprint, rcl: number): boolean {
+  return Boolean(blueprint.separateHubCarrier && rcl >= (blueprint.separateHubCarrierMinRcl ?? 0));
+}
 
 export function targetCarrierCarry(blueprint: RoomBlueprint, job: LogisticsJob | undefined): number {
   if (job === "mine-carrier") return blueprint.mineCarrierCarry ?? 6;
   if (job === "mine-relief-carrier") return 6;
-  if (job === "hub-carrier") return 4;
+  if (job === "hub-carrier") return blueprint.hubCarrierCarry ?? 4;
   if (job === "supplier" || job === "builder-carrier") return 6;
   if (job === "controller-carrier") return 8;
   if (job === "tower-carrier") return 4;
+  if (job === "mineral-carrier") return 6;
   return 0;
 }
 
@@ -58,10 +68,17 @@ export function isUnderSpecCarrier(creep: Creep, blueprint: RoomBlueprint): bool
 
 export interface LogisticsState {
   blueprint: RoomBlueprint;
+  separateHubCarrier: boolean;
   hub?: StructureContainer;
   storage?: StructureStorage;
   northBox?: StructureContainer;
   controllerBox?: StructureContainer;
+  centerLink?: StructureLink;
+  controllerLink?: StructureLink;
+  labs: StructureLab[];
+  mineral?: { mineral: Mineral; extractor: StructureExtractor; box: StructureContainer };
+  mineralActive: boolean;
+  mineralHaulNeeded: boolean;
   mines: Partial<Record<MineJob, { source: Source; box: StructureContainer }>>;
   builderSites: ConstructionSite[];
   builderDemand: BuilderDemand;
@@ -125,12 +142,13 @@ function needsJob(workers: ReadonlyMap<LogisticsJob, Creep[]>, pending: Readonly
 function reuseSpareCarriers(
   state: RoomState,
   blueprint: RoomBlueprint,
+  separateHub: boolean,
   workers: Map<LogisticsJob, Creep[]>,
   pending: ReadonlySet<LogisticsJob>,
   needed: Readonly<Record<string, boolean>>,
   starved: boolean,
 ): void {
-  const jobs: LogisticsJob[] = blueprint.separateHubCarrier
+  const jobs: LogisticsJob[] = separateHub
     ? ["hub-carrier", "mine-carrier", "controller-carrier"]
     : ["mine-carrier", "mine-relief-carrier", "controller-carrier"];
 
@@ -184,10 +202,33 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   if (!blueprint || !controller?.my || controller.level < 2) return undefined;
 
   const boxAt = (coord?: Coord) => (coord ? state.containers.find((c) => sameCoord(c.pos, coord)) : undefined);
+  const linkAt = (coord?: Coord) => (coord ? (state.links ?? []).find((l) => sameCoord(l.pos, coord)) : undefined);
+  const separateHubCarrier = isSeparateHubCarrierActive(blueprint, controller.level);
   const hub = boxAt(blueprint.hub);
   const northBox = boxAt(blueprint.northBox);
   const controllerBox = boxAt(blueprint.controllerBox);
   const storage = state.room.storage;
+  const centerLink = linkAt(blueprint.centerLink);
+  const controllerLink = linkAt(blueprint.controllerLink);
+  const labs = (blueprint.labs ?? [])
+    .map((coord) => (state.labs ?? []).find((lab) => sameCoord(lab.pos, coord)))
+    .filter((lab): lab is StructureLab => lab !== undefined);
+
+  const mineralAnchor = blueprint.mineral;
+  const mineralBox = boxAt(mineralAnchor?.box);
+  const mineralData =
+    mineralAnchor &&
+    state.mineral &&
+    state.extractor &&
+    sameCoord(state.mineral.pos, mineralAnchor.mineral) &&
+    sameCoord(state.extractor.pos, mineralAnchor.mineral) &&
+    mineralBox
+      ? { mineral: state.mineral, extractor: state.extractor, box: mineralBox }
+      : undefined;
+  const warehouseFree = mineralData ? (storage?.store.getFreeCapacity?.() ?? 0) + (state.room.terminal?.store.getFreeCapacity?.() ?? 0) : 0;
+  const mineralActive = Boolean(mineralData && mineralData.mineral.mineralAmount > 0 && warehouseFree >= MINERAL_WAREHOUSE_MIN_FREE);
+  const mineralStock = mineralData ? (mineralData.box.store[mineralData.mineral.mineralType] ?? 0) : 0;
+  const mineralHaulNeeded = Boolean(mineralData && (mineralActive || mineralStock > 0) && warehouseFree > 0);
 
   const mines: LogisticsState["mines"] = {};
   for (const job of MINE_JOBS) {
@@ -222,7 +263,8 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     else if (c.memory.role === CreepRole.UPGRADER) freeUpgraders.push(c);
   }
 
-  if (controllerBox) {
+  const hasUpgradeDepot = Boolean(controllerLink || controllerBox);
+  if (hasUpgradeDepot) {
     for (const job of UPGRADE_JOBS) {
       if (pending.has(job) || workers.has(job)) continue;
       const creep = freeUpgraders.shift();
@@ -233,7 +275,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   }
 
   for (const [job, list] of workers.entries()) {
-    const stationary = job === "mine-east" || job === "mine-west" || job === "upgrade-east" || job === "upgrade-west";
+    const stationary = job === "mine-east" || job === "mine-west" || job === "upgrade-east" || job === "upgrade-west" || job === "mineral-miner";
     list.sort(stationary ? (a, b) => (a.ticksToLive ?? Infinity) - (b.ticksToLive ?? Infinity) || a.name.localeCompare(b.name) : compareByPartThenTtl(CARRY));
   }
   builders.sort(
@@ -262,14 +304,15 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
 
   const mineEnergy = MINE_JOBS.reduce((sum, job) => sum + (mines[job]?.box.store[RESOURCE_ENERGY] ?? 0), 0);
   const mineHaulRelief =
-    !blueprint.separateHubCarrier &&
+    !separateHubCarrier &&
     controller.level >= 5 &&
     MINE_JOBS.every((job) => Boolean(mines[job])) &&
     (mineEnergy >= MINE_RELIEF_START || (state.room.memory.mineHaulRelief === true && mineEnergy > MINE_RELIEF_STOP));
   if (mineHaulRelief) state.room.memory.mineHaulRelief = true;
   else delete state.room.memory.mineHaulRelief;
 
-  const controllerNeedsDelivery = controllerBox ? controllerBox.store[RESOURCE_ENERGY] <= (blueprint.separateHubCarrier ? 1600 : 800) : false;
+  const hasControllerLink = Boolean(centerLink && controllerLink);
+  const controllerNeedsDelivery = !hasControllerLink && controllerBox ? controllerBox.store[RESOURCE_ENERGY] <= (separateHubCarrier ? 1600 : 800) : false;
   const activeTowers = state.towers.filter((t) => (typeof t.isActive === "function" ? t.isActive() : true));
   const towerTarget = activeTowers.slice().sort((a, b) => a.store[RESOURCE_ENERGY] - b.store[RESOURCE_ENERGY])[0];
   const defenseCap = state.defenseRepairCap ?? getDefenseRepairCap(controller.level);
@@ -285,23 +328,31 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
   reuseSpareCarriers(
     state,
     blueprint,
+    separateHubCarrier,
     workers,
     pending,
     {
-      "hub-carrier": Boolean(blueprint.separateHubCarrier && hub),
+      "hub-carrier": Boolean(separateHubCarrier && (hub || storage)),
       "mine-carrier": MINE_JOBS.some((job) => Boolean(mines[job])),
       "mine-relief-carrier": mineHaulRelief && workers.has("mine-carrier"),
-      "controller-carrier": Boolean(controllerBox),
+      "controller-carrier": Boolean(!hasControllerLink && controllerBox),
     },
     !hasBuffer,
   );
 
   return {
     blueprint,
+    separateHubCarrier,
     hub,
     storage,
     northBox,
     controllerBox,
+    centerLink,
+    controllerLink,
+    labs,
+    mineral: mineralData,
+    mineralActive,
+    mineralHaulNeeded,
     mines,
     builderSites,
     builderDemand,
@@ -343,7 +394,12 @@ export function getLogisticsBody(
     return getCarrierBody(carry, Math.ceil(carry / 2), budget);
   }
   if (job === "mine-relief-carrier") return getCarrierBody(6, 3, budget);
-  if (job === "hub-carrier") return getCarrierBody(4, 4, budget);
+  if (job === "hub-carrier") {
+    const carry = blueprint.hubCarrierCarry ?? 4;
+    return getCarrierBody(carry, carry <= 4 ? 4 : Math.ceil(carry / 2), budget);
+  }
+  if (job === "mineral-miner") return getMineralMinerBody(budget);
+  if (job === "mineral-carrier") return getMineralCarrierBody(budget);
   if (job === "supplier" || job === "builder-carrier" || role === CreepRole.SUPPLIER) return getCarrierBody(8, 4, budget);
   if (job === "controller-carrier") return getCarrierBody(8, 4, budget);
   if (job === "tower-carrier") return getCarrierBody(4, 2, budget);
@@ -359,14 +415,33 @@ interface Assignment {
 }
 
 function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment | undefined {
-  const { blueprint, workers, pending, mines, hub, storage, controllerBox, builderDemand, supplierTargetCount, pendingSupplierCount, towerSupply } = logistics;
+  const {
+    blueprint,
+    separateHubCarrier,
+    workers,
+    pending,
+    mines,
+    hub,
+    storage,
+    controllerBox,
+    centerLink,
+    controllerLink,
+    mineralActive,
+    mineralHaulNeeded,
+    builderDemand,
+    supplierTargetCount,
+    pendingSupplierCount,
+    towerSupply,
+  } = logistics;
   const availableMines = MINE_JOBS.filter((job) => Boolean(mines[job]));
   const hasBuffer = Boolean((hub && hub.store[RESOURCE_ENERGY] > 0) || (storage && storage.store[RESOURCE_ENERGY] > 0));
   const stockedMine = availableMines.some((job) => (mines[job]?.box.store[RESOURCE_ENERGY] ?? 0) > 0);
   const hasAnyMiner = availableMines.some((job) => workers.has(job) || pending.has(job));
   const mineCarrierReady = workers.has("mine-carrier");
+  const hasControllerLink = Boolean(centerLink && controllerLink);
+  const hasUpgradeDepot = Boolean(controllerLink || controllerBox);
 
-  if (blueprint.separateHubCarrier && (hasBuffer || stockedMine || hasAnyMiner) && needsJob(workers, pending, "hub-carrier", 0)) {
+  if (separateHubCarrier && (hasBuffer || stockedMine || hasAnyMiner) && needsJob(workers, pending, "hub-carrier", 0)) {
     return { role: CreepRole.CARRIER, job: "hub-carrier", emergency: true };
   }
   if (availableMines.length > 0 && (stockedMine || hasAnyMiner) && needsJob(workers, pending, "mine-carrier", 0)) {
@@ -384,8 +459,8 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
     if (mobile === 0) return { role: CreepRole.HARVESTER, source: state.sources[0], emergency: true };
   }
   if (
-    blueprint.separateHubCarrier &&
-    hub &&
+    separateHubCarrier &&
+    (hub || storage) &&
     needsJob(workers, pending, "hub-carrier", CARRIER_LEAD["hub-carrier"], targetCarrierCarry(blueprint, "hub-carrier"))
   ) {
     return { role: CreepRole.CARRIER, job: "hub-carrier" };
@@ -394,12 +469,13 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
     return { role: CreepRole.CARRIER, job: "mine-carrier" };
   }
   if (
+    !hasControllerLink &&
     controllerBox &&
     needsJob(workers, pending, "controller-carrier", CARRIER_LEAD["controller-carrier"], targetCarrierCarry(blueprint, "controller-carrier"))
   ) {
     return { role: CreepRole.CARRIER, job: "controller-carrier" };
   }
-  if (controllerBox) {
+  if (hasUpgradeDepot) {
     for (const job of UPGRADE_JOBS) if (needsJob(workers, pending, job, UPGRADER_LEAD)) return { role: CreepRole.UPGRADER, job };
   } else {
     const hasUpgrader =
@@ -430,8 +506,14 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
     (towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_REPAIR_MIN_ENERGY ||
       towerSupply.repairEnergy >= TOWER_CARRIER_START_REPAIR_ENERGY ||
       (towerSupply.needsDefenseRepair && towerSupply.tower.store[RESOURCE_ENERGY] < TOWER_DEFENSE_REPAIR_MIN_ENERGY));
-  if (!blueprint.separateHubCarrier && towerNeedsCarrier && hasTowerDepot && needsJob(workers, pending, "tower-carrier", 0)) {
+  if (!separateHubCarrier && towerNeedsCarrier && hasTowerDepot && needsJob(workers, pending, "tower-carrier", 0)) {
     return { role: CreepRole.CARRIER, job: "tower-carrier" };
+  }
+  if (mineralActive && needsJob(workers, pending, "mineral-miner", MINERAL_MINER_LEAD)) {
+    return { role: CreepRole.HARVESTER, job: "mineral-miner" };
+  }
+  if (mineralHaulNeeded && needsJob(workers, pending, "mineral-carrier", CARRIER_LEAD["mineral-carrier"], targetCarrierCarry(blueprint, "mineral-carrier"))) {
+    return { role: CreepRole.CARRIER, job: "mineral-carrier" };
   }
   return undefined;
 }

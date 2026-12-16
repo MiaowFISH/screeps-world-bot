@@ -57,6 +57,20 @@ export const FIXED_UPGRADER_ENERGY = getBodyCost(FIXED_UPGRADER_BODY);
 export const LARGE_MINE_CARRIER_BODY: readonly BodyPartConstant[] = [...repeat(CARRY, 14), ...repeat(MOVE, 7)];
 export const LARGE_MINE_CARRIER_ENERGY = getBodyCost(LARGE_MINE_CARRIER_BODY);
 
+/** 矿物定采矿工：每 2 WORK 配 1 MOVE，满编 16W8M（2000 能量，无 CARRY 直接入脚下矿箱）。 */
+export function getMineralMinerBody(energy: number, maxWork = 16): BodyPartConstant[] {
+  const units = Math.min(Math.floor(maxWork / 2), Math.floor(energy / 250));
+  if (units <= 0) return [];
+  return [...repeat(WORK, units * 2), ...repeat(MOVE, units)];
+}
+
+/** 矿物专用搬运车：1:1 CARRY:MOVE 平原满速，默认 6C6M（600 能量）。 */
+export function getMineralCarrierBody(energy: number, maxCarry = 6): BodyPartConstant[] {
+  const units = Math.min(maxCarry, Math.floor(energy / 100));
+  if (units <= 0) return [];
+  return [...repeat(CARRY, units), ...repeat(MOVE, units)];
+}
+
 /** 按 2:1 的 CARRY:MOVE 道路满速比例，在预算内构造搬运身体。 */
 export function getCarrierBody(carry: number, move: number, energy: number): BodyPartConstant[] {
   const parts = Math.min(carry + move, Math.floor(energy / 50));

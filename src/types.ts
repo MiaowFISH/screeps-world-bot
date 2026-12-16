@@ -9,7 +9,9 @@ export type LogisticsJob =
   | "hub-carrier"
   | "builder-carrier"
   | "supplier"
-  | "tower-carrier";
+  | "tower-carrier"
+  | "mineral-miner"
+  | "mineral-carrier";
 
 declare global {
   interface RoomConfig {
@@ -51,6 +53,8 @@ declare global {
     spawnWaitSince?: number;
     manualLayout?: boolean;
     mineHaulRelief?: true;
+    /** 可选：手动指定前两座输入 Lab 的目标矿物，未设时默认把本房基础矿物填入首座输入 Lab。 */
+    labInputs?: [ResourceConstant?, ResourceConstant?];
   }
 
   interface Memory {

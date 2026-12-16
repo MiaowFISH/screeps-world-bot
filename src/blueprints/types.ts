@@ -28,6 +28,12 @@ export interface MineAnchor {
   storageDock?: Coord;
 }
 
+export interface MineralAnchor {
+  mineral: Coord;
+  box: Coord;
+  load: Coord;
+}
+
 export interface RoomBlueprint {
   room: string;
   spawn: Coord;
@@ -40,6 +46,8 @@ export interface RoomBlueprint {
   mines: Readonly<Record<MineJob, MineAnchor>>;
   carrierWait: Coord;
   builderWait?: Coord;
+  /** 中枢车常驻调度格位（优先 1 步触达 Storage / Terminal / Center Link）。 */
+  hubWait?: Coord;
   towerLoad?: Coord;
   towerUnload?: Coord;
   /** 可选：由 controller-carrier 北上顺路补能的中央塔坐标（每趟最多补 70，塔满时全给控制器箱）。 */
@@ -49,10 +57,22 @@ export interface RoomBlueprint {
   /** 可选：需要额外保留供装货的北箱坐标（如 E28S57 RCL4+）。 */
   northBox?: Coord;
   northLoad?: Coord;
-  /** true 时矿驳只负责矿箱→中央箱，由独立 hub-carrier 给产兵/塔供能（如 E27S57）。 */
+  /** true 时矿驳只负责矿箱→中央箱/Storage，由独立 hub-carrier 给产兵/塔/Lab 供能。 */
   separateHubCarrier?: boolean;
+  /** 可选：达到该 RCL 后才启用独立 hub-carrier（兼容同房间低 RCL 阶段行为）。 */
+  separateHubCarrierMinRcl?: number;
+  /** 独立 hub-carrier 目标 CARRY 数；默认 4。 */
+  hubCarrierCarry?: number;
   /** 矿驳目标 CARRY 数（按 2:1 配 MOVE）；默认 6（6C3M），远距双矿可设 14（14C7M）。 */
   mineCarrierCarry?: number;
+  /** 中央发射 Link 坐标。 */
+  centerLink?: Coord;
+  /** 控制器接收 Link 坐标。 */
+  controllerLink?: Coord;
+  /** 房间矿物采集锚点（Extractor + 矿箱 + 装货位）。 */
+  mineral?: MineralAnchor;
+  /** 房间 Lab 坐标清单（前两座为输入 Lab，其余为输出 Lab）。 */
+  labs?: readonly Coord[];
   /** 按 RCL 升序排列的增量阶段，每阶段都是上一状态的增量。 */
   stages: readonly StageDelta[];
 }

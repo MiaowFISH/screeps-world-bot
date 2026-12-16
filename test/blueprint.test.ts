@@ -26,6 +26,60 @@ describe("incremental room blueprints", () => {
     expect(rcl5.retired.some((r) => r.type === "tower" && r.x === 25 && r.y === 22)).toBe(true);
     expect(rcl5.roadKeys.has("30,37")).toBe(false);
     expect(rcl5.roadKeys.has("18,24")).toBe(true);
+
+    const rcl6 = compileBlueprint(bp, 6);
+    expect(countType(6, "extension")).toBe(40);
+    expect(countType(6, "terminal")).toBe(1);
+    expect(countType(6, "link")).toBe(2);
+    expect(countType(6, "extractor")).toBe(1);
+    expect(countType(6, "lab")).toBe(3);
+    expect(countType(6, "container")).toBe(4);
+    expect(rcl6.retired.some((r) => r.type === "container" && r.x === 31 && r.y === 32)).toBe(true);
+    expect(rcl6.retired.some((r) => r.type === "container" && r.x === 30 && r.y === 31)).toBe(true);
+    expect(rcl6.retired.some((r) => r.type === "extension" && r.x === 28 && r.y === 33)).toBe(true);
+    expect(rcl6.retired.some((r) => r.type === "extension" && r.x === 29 && r.y === 32)).toBe(true);
+    expect(rcl6.items.some((i) => i.type === "container" && i.x === 3 && i.y === 42)).toBe(true);
+    expect(rcl6.items.some((i) => i.type === "link" && i.x === 29 && i.y === 32)).toBe(true);
+    expect(rcl6.items.some((i) => i.type === "link" && i.x === 24 && i.y === 14)).toBe(true);
+  });
+
+  it("destroys retired blockers and containers when RCL6 needs the tile or container quota", () => {
+    const bp = getRoomBlueprint("E28S57")!;
+    const destroyExt = vi.fn<() => ScreepsReturnCode>(() => OK);
+    const retiredExt = { structureType: STRUCTURE_EXTENSION, pos: { x: 28, y: 33 }, my: true, destroy: destroyExt };
+    const rcl6 = compileBlueprint(bp, 6);
+    // 除 Terminal(28,33) 与其上旧 Extension 外，其余建筑均已就位。
+    const built = rcl6.items
+      .filter((i) => i.type !== STRUCTURE_ROAD && i.type !== STRUCTURE_CONTAINER && !(i.type === STRUCTURE_TERMINAL && i.x === 28 && i.y === 33))
+      .map((i) => ({ structureType: i.type, pos: { x: i.x, y: i.y }, my: true, isActive: () => true }));
+    built.push(retiredExt as unknown as (typeof built)[number]);
+    const containers = rcl6.items.filter((i) => i.type === STRUCTURE_CONTAINER).map((i) => ({ structureType: STRUCTURE_CONTAINER, pos: { x: i.x, y: i.y } }));
+    const roads = rcl6.items.filter((i) => i.type === STRUCTURE_ROAD).map((i) => ({ pos: { x: i.x, y: i.y } }));
+
+    const room = {
+      name: "E28S57",
+      controller: { my: true, level: 6 },
+      lookForAt: (_type: string, x: number, y: number) => built.filter((s) => s.pos.x === x && s.pos.y === y),
+      createConstructionSite: vi.fn<() => ScreepsReturnCode>(() => OK),
+    };
+    const state = {
+      room,
+      structures: built,
+      containers,
+      roads,
+      constructionSites: [],
+      hostiles: [],
+    } as unknown as RoomState;
+
+    resetBlueprintBuildCache();
+    vi.stubGlobal("CONTROLLER_STRUCTURES", { extension: { 6: 40 }, tower: { 6: 2 }, container: { 6: 5 } });
+    vi.stubGlobal("LOOK_STRUCTURES", "structure");
+    try {
+      runBlueprintBuild(state, bp);
+      expect(destroyExt).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("compiles E27S57 incrementally from RCL1 to RCL5", () => {
