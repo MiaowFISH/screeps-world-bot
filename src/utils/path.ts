@@ -346,11 +346,12 @@ function buildTrafficMatrix(creep: Creep, matrix: CostMatrix): CostMatrix {
   return tm;
 }
 
-export function parkCreepOffRoad(creep: Creep, plannedRoads: ReadonlySet<string>): void {
+export function parkCreepOffRoad(creep: Creep, plannedRoads: ReadonlySet<string>, avoidCoords: readonly Coord[] = []): void {
   if (creep.fatigue > 0) return;
   const roads = findBuiltRoadKeys(creep.room);
   const cur = coordKey(creep.pos);
-  if (!roads.has(cur) && !plannedRoads.has(cur)) return;
+  const nearAvoid = (x: number, y: number): boolean => avoidCoords.some((c) => Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= 1);
+  if (!roads.has(cur) && !plannedRoads.has(cur) && !nearAvoid(creep.pos.x, creep.pos.y)) return;
 
   const { moveParts, nonMoveParts } = countBodyParts(creep.body);
   const matrix = buildTrafficMatrix(creep, buildMovementMatrix(creep.room, moveParts, nonMoveParts));
@@ -359,7 +360,7 @@ export function parkCreepOffRoad(creep: Creep, plannedRoads: ReadonlySet<string>
   for (let y = Math.max(0, oy - 4); y <= Math.min(49, oy + 4); y += 1) {
     for (let x = Math.max(0, ox - 4); x <= Math.min(49, ox + 4); x += 1) {
       if (Math.max(Math.abs(x - ox), Math.abs(y - oy)) > 3) matrix.set(x, y, 255);
-      else if (x > 0 && x < 49 && y > 0 && y < 49 && matrix.get(x, y) < 255 && !roads.has(`${x},${y}`) && !plannedRoads.has(`${x},${y}`)) {
+      else if (x > 0 && x < 49 && y > 0 && y < 49 && matrix.get(x, y) < 255 && !roads.has(`${x},${y}`) && !plannedRoads.has(`${x},${y}`) && !nearAvoid(x, y)) {
         goals.push({ pos: new RoomPosition(x, y, creep.room.name), range: 0 });
       }
     }

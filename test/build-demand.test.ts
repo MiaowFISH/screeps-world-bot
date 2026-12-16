@@ -3,39 +3,50 @@ import { describe, expect, it } from "vitest";
 import { calculateBuilderDemand, targetSupplierCount } from "../src/room/buildDemand";
 
 describe("construction workforce demand", () => {
-  it("subtracts active and spawning builder lifetime from total remaining work", () => {
-    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 100_000 }], [{ workParts: 5, ticksToLive: 1000 }], [2], 10);
+  it("caps active fixed Builders at one per room even with large remaining progress", () => {
+    const demand = calculateBuilderDemand(
+      [{ progress: 0, progressTotal: 150_000 }],
+      [
+        { workParts: 10, ticksToLive: 900 },
+        { workParts: 9, ticksToLive: 600 },
+      ],
+      [],
+      10,
+      45,
+    );
 
     expect(demand).toEqual({
-      remainingProgress: 100_000,
+      remainingProgress: 150_000,
       workPartsToSpawn: 0,
       buildersToSpawn: 0,
       activeBuilderLimit: 1,
-      targetBuilderCount: 2,
+      targetBuilderCount: 1,
     });
   });
 
-  it("replaces nearly expired builders only for uncovered work", () => {
-    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 1000 }], [{ workParts: 1, ticksToLive: 100 }], [], 10);
+  it("pre-spawns a single replacement Builder when the active one enters replacementLead", () => {
+    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 100_000 }], [{ workParts: 10, ticksToLive: 40 }], [], 10, 45);
 
-    expect(demand.workPartsToSpawn).toBe(5);
+    expect(demand.workPartsToSpawn).toBe(10);
     expect(demand.buildersToSpawn).toBe(1);
+    expect(demand.activeBuilderLimit).toBe(1);
     expect(demand.targetBuilderCount).toBe(2);
   });
 
-  it("keeps concurrent builder WORK within the room-sized workforce budget", () => {
-    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 1_000_000 }], [{ workParts: 5, ticksToLive: 100 }], [], 11);
-
-    expect(demand.workPartsToSpawn).toBe(6);
-    expect(demand.buildersToSpawn).toBe(1);
-    expect(demand.targetBuilderCount).toBe(2);
-  });
-
-  it("waits for a minimum WORK batch when fewer parts remain in the room budget", () => {
-    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 1000 }], [{ workParts: 8, ticksToLive: 10 }], [], 10);
+  it("does not spawn an extra Builder while one is already spawning", () => {
+    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 100_000 }], [{ workParts: 5, ticksToLive: 30 }], [10], 10, 45);
 
     expect(demand.workPartsToSpawn).toBe(0);
     expect(demand.buildersToSpawn).toBe(0);
+    expect(demand.targetBuilderCount).toBe(2);
+  });
+
+  it("sizes a fresh Builder from remaining work with a minimum of 5 WORK when budget allows", () => {
+    const demand = calculateBuilderDemand([{ progress: 0, progressTotal: 1000 }], [], [], 10, 45);
+
+    expect(demand.workPartsToSpawn).toBe(5);
+    expect(demand.buildersToSpawn).toBe(1);
+    expect(demand.targetBuilderCount).toBe(1);
   });
 
   it("returns no workforce for an empty queue and sizes suppliers four builders at a time", () => {

@@ -21,8 +21,8 @@ const LAB_OUTPUT_COLLECT_MIN = 200;
 const CONTROLLER_LINK_REFILL_THRESHOLD = 400;
 const MINERAL_CARRIER_MIN_LOAD = 200;
 
-function park(creep: Creep, state: RoomState): void {
-  parkCreepOffRoad(creep, blueprintRoadKeys(state.room.name, state.room.controller?.level ?? 8));
+function park(creep: Creep, state: RoomState, avoidCoords: readonly Coord[] = []): void {
+  parkCreepOffRoad(creep, blueprintRoadKeys(state.room.name, state.room.controller?.level ?? 8), avoidCoords);
 }
 
 function moveToTile(creep: Creep, tile: Coord): boolean {
@@ -67,14 +67,15 @@ function unloadMinerals(creep: Creep, state: RoomState, logistics: LogisticsStat
   return true;
 }
 
-/** 统一自然退役：交还余货到仓库/中枢/控制器箱，空仓后离路待命至自然到期。 */
+/** 统一自然退役：交还余货到仓库/中枢/控制器箱，空仓后离路且避开施工热区待命至自然到期。 */
 export function retireFixedCreep(creep: Creep, state: RoomState, logistics: LogisticsState): void {
   if (unloadMinerals(creep, state, logistics)) return;
   if (creep.store[RESOURCE_ENERGY] > 0) {
     const target = [logistics.storage, logistics.hub, logistics.controllerBox].find((s) => s && s.store.getFreeCapacity(RESOURCE_ENERGY) > 0);
     if (target) return void transferTo(creep, target);
   }
-  park(creep, state);
+  const avoid: Coord[] = [...logistics.builderStations.map((s) => s.pos), ...logistics.builderSites.map((s) => s.pos)];
+  park(creep, state, avoid);
 }
 
 function fillProduction(creep: Creep, state: RoomState): boolean {
@@ -153,45 +154,49 @@ function runStationaryBuilder(creep: Creep, state: RoomState, logistics: Logisti
     delete creep.memory.builderStation;
     return retireFixedCreep(creep, state, logistics);
   }
-  if (!moveToTile(creep, station.pos)) return;
+  const atStation = moveToTile(creep, station.pos);
   const energy = creep.store[RESOURCE_ENERGY];
-  if (!logistics.workers.has("supplier") && energy <= creep.getActiveBodyparts(WORK) * BUILD_POWER && creep.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
+  if (atStation && energy <= creep.getActiveBodyparts(WORK) * BUILD_POWER && creep.store.getFreeCapacity(RESOURCE_ENERGY) > 0) {
     const depot = station.depots.find((d) => depotStock(d, logistics) > 0);
     if (depot) withdrawDepot(creep, depot, logistics);
   }
-  if (energy > 0) creep.build(station.site);
-  else creep.say("⏳");
+  if (energy > 0 && (atStation || creep.pos.getRangeTo(station.site) <= 3)) creep.build(station.site);
+  else if (atStation && energy === 0) creep.say("⏳");
 }
 
 function runBuilderSupplier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
   const suppliers = logistics.workers.get("supplier") ?? [];
   const supplierIndex = suppliers.indexOf(creep);
-  if (supplierIndex < 0 || supplierIndex >= logistics.supplierTargetCount || (!logistics.hub && !logistics.storage)) {
+  const activeSupplierLimit = logistics.supplierTargetCount > 0 ? Math.max(logistics.supplierTargetCount, 2) : 0;
+  if (supplierIndex < 0 || supplierIndex >= activeSupplierLimit || (!logistics.hub && !logistics.storage)) {
     return retireFixedCreep(creep, state, logistics);
   }
   if (logistics.builderStations.length === 0) return void park(creep, state);
   if (creep.store[RESOURCE_ENERGY] > 0) {
-    const target = logistics.builderStations
-      .filter(
-        (s) =>
-          !logistics.builderSupplyClaims.has(s.builder.id) &&
-          s.builder.store.getFreeCapacity(RESOURCE_ENERGY) > 0 &&
-          s.builder.store[RESOURCE_ENERGY] <= s.builder.getActiveBodyparts(WORK) * BUILD_POWER,
-      )
-      .sort(
-        (a, b) =>
-          Number(a.builder.store.getFreeCapacity(RESOURCE_ENERGY) === 0) - Number(b.builder.store.getFreeCapacity(RESOURCE_ENERGY) === 0) ||
-          Number(!sameCoord(a.builder.pos, a.pos)) - Number(!sameCoord(b.builder.pos, b.pos)) ||
-          a.builder.store[RESOURCE_ENERGY] - b.builder.store[RESOURCE_ENERGY] ||
-          creep.pos.getRangeTo(a.pos.x, a.pos.y) - creep.pos.getRangeTo(b.pos.x, b.pos.y),
-      )[0];
+    const externalStations = logistics.builderStations.filter((s) => s.depots.length === 0);
+    const unclaimed = externalStations.filter((s) => !logistics.builderSupplyClaims.has(s.builder.id));
+    const pool = unclaimed.length > 0 ? unclaimed : externalStations;
+    const target = pool.sort(
+      (a, b) =>
+        Number(a.builder.store.getFreeCapacity(RESOURCE_ENERGY) === 0) - Number(b.builder.store.getFreeCapacity(RESOURCE_ENERGY) === 0) ||
+        Number(!sameCoord(a.builder.pos, a.pos)) - Number(!sameCoord(b.builder.pos, b.pos)) ||
+        a.builder.store[RESOURCE_ENERGY] - b.builder.store[RESOURCE_ENERGY] ||
+        creep.pos.getRangeTo(a.pos.x, a.pos.y) - creep.pos.getRangeTo(b.pos.x, b.pos.y),
+    )[0];
     if (!target) return park(creep, state);
+    const builderAtStation = sameCoord(target.builder.pos, target.pos);
     if (creep.pos.isNearTo(target.builder)) {
       const free = target.builder.store.getFreeCapacity(RESOURCE_ENERGY);
       if (free > 0) creep.transfer(target.builder, RESOURCE_ENERGY, Math.min(free, creep.store[RESOURCE_ENERGY]));
-    } else {
-      const goal = sameCoord(target.builder.pos, target.pos) ? target.builder.pos : new RoomPosition(target.pos.x, target.pos.y, state.room.name);
-      moveCreepTo(creep, goal, { range: 1 });
+    }
+    if (!builderAtStation) {
+      if (sameCoord(creep.pos, target.pos) || creep.pos.isNearTo(target.builder)) {
+        park(creep, state, [target.pos, target.builder.pos]);
+      } else {
+        moveCreepTo(creep, new RoomPosition(target.pos.x, target.pos.y, state.room.name), { range: 2 });
+      }
+    } else if (!creep.pos.isNearTo(target.builder)) {
+      moveCreepTo(creep, target.builder.pos, { range: 1 });
     }
     logistics.builderSupplyClaims.add(target.builder.id);
     return;
@@ -231,7 +236,7 @@ function findLabMineralTask(
 }
 
 function runHubCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
-  if (logistics.workers.get("hub-carrier")?.[0] !== creep) return retireFixedCreep(creep, state, logistics);
+  if (!logistics.separateHubCarrier || logistics.workers.get("hub-carrier")?.[0] !== creep) return retireFixedCreep(creep, state, logistics);
   const { blueprint, hub, storage, centerLink, controllerLink, labs } = logistics;
   const mainDepot = storage ?? hub;
   if (!mainDepot) return park(creep, state);
@@ -318,7 +323,7 @@ function runHubCarrier(creep: Creep, state: RoomState, logistics: LogisticsState
 }
 
 function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsState): void {
-  const { blueprint, hub, northBox, storage, mines } = logistics;
+  const { blueprint, hub, northBox, storage, centerLink, controllerLink, mines } = logistics;
   if (creep.memory.logisticsJob === "mine-relief-carrier" && !logistics.mineHaulRelief) {
     delete creep.memory.logisticsMine;
     return retireFixedCreep(creep, state, logistics);
@@ -327,6 +332,16 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
   if (primary && primary !== creep) return retireFixedCreep(creep, state, logistics);
 
   const needsProd = state.room.energyAvailable < state.room.energyCapacityAvailable;
+  const needsCenterLink =
+    Boolean(centerLink && controllerLink) &&
+    centerLink!.store.getFreeCapacity(RESOURCE_ENERGY) > 0 &&
+    controllerLink!.store[RESOURCE_ENERGY] < CONTROLLER_LINK_REFILL_THRESHOLD;
+  const lowTower = !logistics.separateHubCarrier
+    ? state.towers
+        .filter((t) => (typeof t.isActive === "function" ? t.isActive() : true) && t.store[RESOURCE_ENERGY] < TOWER_ENERGY_PRIORITY_THRESHOLD)
+        .sort((a, b) => a.store[RESOURCE_ENERGY] - b.store[RESOURCE_ENERGY])[0]
+    : undefined;
+  const needsHubService = needsProd || needsCenterLink || Boolean(lowTower);
   if (creep.store[RESOURCE_ENERGY] > 0) {
     const cargoMine = creep.memory.logisticsCargoMine ?? creep.memory.logisticsMine;
     delete creep.memory.logisticsMine;
@@ -366,6 +381,14 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
         return;
       }
     }
+    if (lowTower) {
+      transferTo(creep, lowTower);
+      return;
+    }
+    if (needsCenterLink && centerLink) {
+      transferTo(creep, centerLink);
+      return;
+    }
     const dock = cargoMine ? blueprint.mines[cargoMine].storageDock : undefined;
     const unload = (target: StructureContainer | StructureStorage, cap?: number) => {
       const amount = cap !== undefined ? Math.min(creep.store[RESOURCE_ENERGY], cap, target.store.getFreeCapacity(RESOURCE_ENERGY)) : undefined;
@@ -388,7 +411,7 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
   if (!logistics.separateHubCarrier && collectLooseCargo(creep, state, logistics, LOOSE_ENERGY_PICKUP_RANGE, needsProd)) return;
 
   const capacity = creep.store.getFreeCapacity(RESOURCE_ENERGY);
-  if (!logistics.separateHubCarrier && needsProd) {
+  if (!logistics.separateHubCarrier && needsHubService) {
     const maxMineStock = MINE_JOBS.reduce((max, job) => Math.max(max, mines[job]?.box.store[RESOURCE_ENERGY] ?? 0), 0);
     if (maxMineStock < capacity) {
       delete creep.memory.logisticsMine;
@@ -420,7 +443,7 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
   const mine = mineJob ? mines[mineJob] : undefined;
   if (!mineJob || !mine) {
     delete creep.memory.logisticsMine;
-    if (!logistics.separateHubCarrier && needsProd) {
+    if (!logistics.separateHubCarrier && needsHubService) {
       if (storage && storage.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, storage, logistics, 0);
       if (hub && hub.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, hub, logistics, 0);
     }

@@ -77,20 +77,8 @@ describe("unified fixed logistics", () => {
     const e27 = getRoomBlueprint("E27S57")!;
 
     expect(getLogisticsBody(e28, CreepRole.HARVESTER, "mine-east", 600)).toEqual([WORK, WORK, WORK, WORK, WORK, CARRY, MOVE]);
-    expect(getLogisticsBody(e28, CreepRole.CARRIER, "mine-carrier", 600)).toEqual([
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      MOVE,
-      MOVE,
-      MOVE,
-      MOVE,
-    ]);
+    expect(getBodyCost(getLogisticsBody(e28, CreepRole.CARRIER, "mine-carrier", 900))).toBe(900);
+    expect(getLogisticsBody(e28, CreepRole.CARRIER, "mine-carrier", 900).filter((p) => p === CARRY)).toHaveLength(12);
     expect(getLogisticsBody(e28, CreepRole.CARRIER, "controller-carrier", 600)).toEqual([
       CARRY,
       CARRY,
@@ -107,21 +95,9 @@ describe("unified fixed logistics", () => {
     ]);
     expect(getBodyCost(getLogisticsBody(e27, CreepRole.CARRIER, "mine-carrier", 1300))).toBe(1050);
     expect(getLogisticsBody(e27, CreepRole.CARRIER, "hub-carrier", 800)).toEqual([CARRY, CARRY, CARRY, CARRY, MOVE, MOVE, MOVE, MOVE]);
-    expect(getLogisticsBody(e28, CreepRole.SUPPLIER, "supplier", 600)).toEqual([
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      CARRY,
-      MOVE,
-      MOVE,
-      MOVE,
-      MOVE,
-    ]);
-    expect(getBodyCost(getLogisticsBody(e27, CreepRole.BUILDER, undefined, 800, 6))).toBe(750);
+    expect(getBodyCost(getLogisticsBody(e28, CreepRole.SUPPLIER, "supplier", 900))).toBe(900);
+    expect(getLogisticsBody(e28, CreepRole.SUPPLIER, "supplier", 900).filter((p) => p === CARRY)).toHaveLength(12);
+    expect(getBodyCost(getLogisticsBody(e27, CreepRole.BUILDER, undefined, 800, 6))).toBe(800);
     expect(getBodyCost(getLogisticsBody(e27, CreepRole.UPGRADER, "upgrade-west", 700))).toBe(700);
   });
 
@@ -200,7 +176,7 @@ describe("unified fixed logistics", () => {
     const spawned: Array<{ body: BodyPartConstant[]; memory: CreepMemory }> = [];
 
     const baseState = (withFallbackUpgrader: boolean): RoomState => {
-      const creeps = [makeCrew(CreepRole.HARVESTER, "mine-east"), makeCrew(CreepRole.HARVESTER, "mine-west"), makeCrew(CreepRole.CARRIER, "mine-carrier")];
+      const creeps = [makeCrew(CreepRole.HARVESTER, "mine-east"), makeCrew(CreepRole.HARVESTER, "mine-west"), makeCrew(CreepRole.CARRIER, "mine-carrier", 12)];
       if (withFallbackUpgrader) {
         creeps.push({
           name: "Upgrader_fallback",
@@ -345,7 +321,7 @@ describe("unified fixed logistics", () => {
       expect(retiring4c.memory.logisticsJob).toBe("tower-carrier");
       expect(runLogisticsSpawn(state)).toBe(true);
       expect(spawned[0]?.memory.logisticsJob).toBe("mine-carrier");
-      expect(spawned[0]?.body.filter((p) => p === CARRY)).toHaveLength(8);
+      expect(spawned[0]?.body.filter((p) => p === CARRY)).toHaveLength(12);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -366,7 +342,7 @@ describe("unified fixed logistics", () => {
       creeps: [
         makeCrew(CreepRole.HARVESTER, "mine-east"),
         makeCrew(CreepRole.HARVESTER, "mine-west"),
-        makeCrew(CreepRole.CARRIER, "mine-carrier"),
+        makeCrew(CreepRole.CARRIER, "mine-carrier", 12),
         makeCrew(CreepRole.CARRIER, "controller-carrier"),
         makeCrew(CreepRole.UPGRADER, "upgrade-east"),
         makeCrew(CreepRole.UPGRADER, "upgrade-west"),
@@ -409,14 +385,14 @@ describe("unified fixed logistics", () => {
     try {
       runLogisticsSpawn(state);
       expect(spawned[0]?.memory).toMatchObject({ role: CreepRole.SUPPLIER, logisticsJob: "supplier" });
-      expect(spawned[0]?.body.filter((part) => part === CARRY)).toHaveLength(8);
+      expect(spawned[0]?.body.filter((part) => part === CARRY)).toHaveLength(12);
 
       state.spawningMemories = [spawned[0]!.memory];
       state.logistics = collectLogistics(state);
       runLogisticsSpawn(state);
       expect(spawned[1]?.memory).toMatchObject({ role: CreepRole.BUILDER, workParts: 7 });
       expect(spawned[1]?.body.filter((part) => part === WORK)).toHaveLength(7);
-      expect(spawned[1]?.body.filter((part) => part === CARRY)).toHaveLength(1);
+      expect(spawned[1]?.body.filter((part) => part === CARRY)).toHaveLength(2);
     } finally {
       vi.unstubAllGlobals();
     }
@@ -429,9 +405,9 @@ describe("unified fixed logistics", () => {
       id: "builder-1",
       name: "Builder_E28S57_1",
       spawning: false,
-      pos: makePos(29, 31),
+      pos: makePos(26, 37),
       memory: { role: CreepRole.BUILDER, workParts: 10 } as CreepMemory,
-      store: { [RESOURCE_ENERGY]: 0, getFreeCapacity: () => 50 },
+      store: { [RESOURCE_ENERGY]: 0, getFreeCapacity: () => 100 },
       getActiveBodyparts: (part: BodyPartConstant) => (part === WORK ? 10 : 0),
       say: vi.fn<() => void>(),
       build: vi.fn<() => ScreepsReturnCode>(() => OK),
@@ -440,11 +416,11 @@ describe("unified fixed logistics", () => {
       id: "supplier-1",
       name: "Supplier_E28S57_1",
       spawning: false,
-      pos: makePos(30, 31),
+      pos: makePos(27, 37),
       ticksToLive: 1200,
       memory: { role: CreepRole.SUPPLIER, logisticsJob: "supplier" } as CreepMemory,
-      store: { [RESOURCE_ENERGY]: 400 },
-      getActiveBodyparts: (part: BodyPartConstant) => (part === CARRY ? 8 : part === MOVE ? 4 : 0),
+      store: { [RESOURCE_ENERGY]: 600 },
+      getActiveBodyparts: (part: BodyPartConstant) => (part === CARRY ? 12 : part === MOVE ? 6 : 0),
       transfer,
       withdraw,
     } as unknown as Creep;
@@ -453,7 +429,7 @@ describe("unified fixed logistics", () => {
       blueprint: getRoomBlueprint("E28S57")!,
       hub: depot,
       storage: undefined,
-      builderStations: [{ builder, pos: { x: 29, y: 31 }, site: {}, depots: [depot] }],
+      builderStations: [{ builder, pos: { x: 26, y: 37 }, site: {}, depots: [] }],
       supplierTargetCount: 1,
       builderSupplyClaims: new Set<string>(),
       hubWithdrawn: 0,
@@ -480,7 +456,7 @@ describe("unified fixed logistics", () => {
     expect(runFixedRole(builder, state)).toBe(true);
     expect(withdraw).not.toHaveBeenCalled();
     expect(runFixedRole(supplier, state)).toBe(true);
-    expect(transfer).toHaveBeenCalledWith(builder, RESOURCE_ENERGY, 50);
+    expect(transfer).toHaveBeenCalledWith(builder, RESOURCE_ENERGY, 100);
   });
 
   it("transfers 70 energy to central tower on controller-carrier trip and naturally retires old tower-carrier", () => {
@@ -787,5 +763,195 @@ describe("unified fixed logistics", () => {
 
     expect(runFixedRole(carrier, state)).toBe(true);
     expect(transfer).toHaveBeenCalledWith(expect.objectContaining({ id: "north" }), RESOURCE_ENERGY, 400);
+  });
+
+  it("places stationary Builders on off-road tiles closest to storage to shorten Supplier trips", () => {
+    const storage = {
+      id: "storage",
+      structureType: STRUCTURE_STORAGE,
+      pos: makePos(29, 33),
+      store: { [RESOURCE_ENERGY]: 100_000 },
+    } as unknown as StructureStorage;
+    const builder = {
+      id: "b1",
+      name: "Builder_E28S57_1",
+      spawning: false,
+      room: { name: "E28S57" },
+      pos: makePos(22, 35),
+      ticksToLive: 1200,
+      memory: { role: CreepRole.BUILDER, workParts: 10 } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 0, getFreeCapacity: () => 100 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === WORK ? 10 : p === CARRY ? 2 : 3),
+    } as unknown as Creep;
+
+    const state = {
+      room: {
+        name: "E28S57",
+        controller: { my: true, level: 6 },
+        memory: {},
+        storage,
+        energyAvailable: 2300,
+        energyCapacityAvailable: 2300,
+        find: () => [],
+        getTerrain: () => ({ get: () => 0 }),
+      },
+      creeps: [builder],
+      sources: [],
+      structures: [storage],
+      constructionSites: [
+        { id: "lab1", my: true, structureType: STRUCTURE_LAB, pos: makePos(25, 37), progress: 1000, progressTotal: 50_000 },
+        { id: "lab2", my: true, structureType: STRUCTURE_LAB, pos: makePos(24, 36), progress: 0, progressTotal: 50_000 },
+      ],
+      hostiles: [],
+      spawns: [],
+      towers: [],
+      containers: [],
+      roads: [],
+      droppedEnergy: [],
+      droppedResources: [],
+      tombstones: [],
+      damagedStructures: [],
+      spawningMemories: [],
+    } as unknown as RoomState;
+
+    vi.stubGlobal("Game", { time: 700 });
+    try {
+      const logistics = collectLogistics(state)!;
+      const station = logistics.builderStations[0];
+      expect(station).toBeDefined();
+      // 选出的工位应比原来的 (22,35) 明显更靠近 Storage (29,33)，且在工地射程 <=3 内。
+      const distToStorage = Math.max(Math.abs(station.pos.x - 29), Math.abs(station.pos.y - 33));
+      const distToSite = Math.max(Math.abs(station.pos.x - 25), Math.abs(station.pos.y - 37));
+      expect(distToSite).toBeLessThanOrEqual(3);
+      expect(distToStorage).toBeLessThanOrEqual(4);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lets a moving Builder build while en route to its station", () => {
+    const build = vi.fn<() => ScreepsReturnCode>(() => OK);
+    const site = { id: "lab1", pos: makePos(25, 37) } as unknown as ConstructionSite;
+    const builder = {
+      id: "b1",
+      name: "Builder_E28S57_1",
+      spawning: false,
+      room: { name: "E28S57", find: () => [], getTerrain: () => ({ get: () => 0 }) },
+      pos: makePos(25, 36),
+      fatigue: 1,
+      body: [{ type: WORK }, { type: CARRY }, { type: MOVE }],
+      memory: { role: CreepRole.BUILDER, workParts: 9 } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 50, getFreeCapacity: () => 0 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === WORK ? 9 : 1),
+      build,
+      say: vi.fn<() => void>(),
+    } as unknown as Creep;
+
+    const state = {
+      room: { name: "E28S57", controller: { my: true, level: 6 }, find: () => [], getTerrain: () => ({ get: () => 0 }) },
+      creeps: [builder],
+      constructionSites: [site],
+      structures: [],
+      containers: [],
+      roads: [],
+      hostiles: [],
+      droppedEnergy: [],
+      tombstones: [],
+      spawns: [],
+      sources: [],
+      spawningMemories: [],
+      damagedStructures: [],
+      logistics: {
+        blueprint: getRoomBlueprint("E28S57")!,
+        storage: { id: "st", pos: makePos(29, 33), store: { [RESOURCE_ENERGY]: 100_000 } },
+        builderStations: [{ builder, pos: { x: 24, y: 38 }, site, depots: [] }],
+        builderSites: [site],
+        supplierTargetCount: 1,
+        builderSupplyClaims: new Set<string>(),
+        hubWithdrawn: 0,
+        depotWithdrawals: new Map<string, number>(),
+        workers: new Map(),
+      },
+    } as unknown as RoomState;
+
+    vi.stubGlobal("Game", { time: 701 });
+    vi.stubGlobal("ERR_TIRED", -11);
+    vi.stubGlobal(
+      "RoomPosition",
+      class {
+        constructor(
+          public x: number,
+          public y: number,
+          public roomName: string,
+        ) {}
+      },
+    );
+    try {
+      expect(runFixedRole(builder, state)).toBe(true);
+      expect(build).toHaveBeenCalledWith(site);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("repurposes spare redundant carriers to assist Builder supply without stalling", () => {
+    const primaryMineCarrier = makeCrew(CreepRole.CARRIER, "mine-carrier", 12, 1400);
+    const spareMineCarrier = makeCrew(CreepRole.CARRIER, "mine-carrier", 8, 1100);
+    spareMineCarrier.name = "Carrier_E28S57_spare";
+    const builder = {
+      id: "b1",
+      name: "Builder_E28S57_1",
+      spawning: false,
+      room: { name: "E28S57" },
+      pos: makePos(24, 38),
+      ticksToLive: 1200,
+      memory: { role: CreepRole.BUILDER, workParts: 9, builderStation: { x: 24, y: 38 } } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 0, getFreeCapacity: () => 50 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === WORK ? 9 : 1),
+    } as unknown as Creep;
+
+    const state = {
+      room: {
+        name: "E28S57",
+        controller: { my: true, level: 6 },
+        memory: {},
+        storage: { id: "st", structureType: STRUCTURE_STORAGE, pos: makePos(29, 33), store: { [RESOURCE_ENERGY]: 600_000 } },
+        energyAvailable: 2300,
+        energyCapacityAvailable: 2300,
+        find: () => [],
+        getTerrain: () => ({ get: () => 0 }),
+      },
+      creeps: [primaryMineCarrier, spareMineCarrier, builder],
+      sources: [
+        { id: "se", pos: makePos(34, 39) },
+        { id: "sw", pos: makePos(31, 40) },
+      ],
+      structures: [],
+      constructionSites: [{ id: "lab1", my: true, structureType: STRUCTURE_LAB, pos: makePos(25, 37), progress: 1000, progressTotal: 50_000 }],
+      hostiles: [],
+      spawns: [],
+      towers: [],
+      containers: [
+        { id: "ce", pos: makePos(35, 38), store: { [RESOURCE_ENERGY]: 400 } },
+        { id: "cw", pos: makePos(30, 39), store: { [RESOURCE_ENERGY]: 400 } },
+      ],
+      roads: [],
+      droppedEnergy: [],
+      droppedResources: [],
+      tombstones: [],
+      damagedStructures: [],
+      spawningMemories: [],
+    } as unknown as RoomState;
+
+    vi.stubGlobal("Game", { time: 702 });
+    try {
+      const logistics = collectLogistics(state)!;
+      expect(spareMineCarrier.memory.role).toBe(CreepRole.SUPPLIER);
+      expect(spareMineCarrier.memory.logisticsJob).toBe("supplier");
+      expect(logistics.workers.get("supplier")).toContain(spareMineCarrier);
+      expect(logistics.workers.get("mine-carrier")).toEqual([primaryMineCarrier]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

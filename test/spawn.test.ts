@@ -380,6 +380,6 @@ describe("runSpawn busy-spawn reserve", () => {
 
     expect(spawned?.memory).toMatchObject({ role: CreepRole.BUILDER, workParts: 7 });
     expect(spawned?.body.filter((part) => part === WORK)).toHaveLength(7);
-    expect(spawned?.body.filter((part) => part === CARRY)).toHaveLength(1);
+    expect(spawned?.body.filter((part) => part === CARRY)).toHaveLength(2);
   });
 });

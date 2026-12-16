@@ -40,7 +40,7 @@ function makeStore(contents: Record<string, number>, cap = 1000) {
 }
 
 describe("E28S57 RCL6 storage-direct logistics, links, labs, and mineral harvesting", () => {
-  it("builds 16W8M mineral-miner, 6C6M mineral-carrier, and 8C4M hub-carrier for E28S57", () => {
+  it("builds 16W8M mineral-miner, 6C6M mineral-carrier, and 12C6M mine-carrier/supplier for E28S57", () => {
     const e28 = getRoomBlueprint("E28S57")!;
     const miner = getMineralMinerBody(2300);
     expect(miner.filter((p) => p === WORK)).toHaveLength(16);
@@ -52,9 +52,13 @@ describe("E28S57 RCL6 storage-direct logistics, links, labs, and mineral harvest
     expect(carrier.filter((p) => p === MOVE)).toHaveLength(6);
     expect(getBodyCost(carrier)).toBe(600);
 
-    const hubCarrier = getLogisticsBody(e28, CreepRole.CARRIER, "hub-carrier", 2300);
-    expect(hubCarrier.filter((p) => p === CARRY)).toHaveLength(8);
-    expect(hubCarrier.filter((p) => p === MOVE)).toHaveLength(4);
+    const mineCarrier = getLogisticsBody(e28, CreepRole.CARRIER, "mine-carrier", 2300);
+    expect(mineCarrier.filter((p) => p === CARRY)).toHaveLength(12);
+    expect(mineCarrier.filter((p) => p === MOVE)).toHaveLength(6);
+
+    const supplier = getLogisticsBody(e28, CreepRole.SUPPLIER, "supplier", 2300);
+    expect(supplier.filter((p) => p === CARRY)).toHaveLength(12);
+    expect(supplier.filter((p) => p === MOVE)).toHaveLength(6);
   });
 
   it("transfers energy from centerLink to controllerLink only when ready and needed", () => {
@@ -84,7 +88,7 @@ describe("E28S57 RCL6 storage-direct logistics, links, labs, and mineral harvest
     expect(runRoomLinks(state)).toBe(false);
   });
 
-  it("keeps mine-carrier strictly hauling mines to storage while hub-carrier supplies spawn, link, and labs", () => {
+  it("uses single 12C6M mine-carrier for spawn, low towers, centerLink, and storage while retiring legacy hub-carrier", () => {
     const storage = {
       id: "storage",
       structureType: STRUCTURE_STORAGE,
@@ -113,30 +117,30 @@ describe("E28S57 RCL6 storage-direct logistics, links, labs, and mineral harvest
       cooldown: 0,
       store: makeStore({ [RESOURCE_ENERGY]: 100 }, 800),
     } as unknown as StructureLink;
-    const inputLab = {
-      id: "lab0",
-      structureType: STRUCTURE_LAB,
-      pos: makePos(24, 36),
-      mineralType: undefined,
-      store: makeStore({ [RESOURCE_ENERGY]: 2000 }, 3000),
-    } as unknown as StructureLab;
+    const lowTower = {
+      id: "tower-north",
+      structureType: STRUCTURE_TOWER,
+      pos: makePos(25, 21),
+      isActive: () => true,
+      store: makeStore({ [RESOURCE_ENERGY]: 400 }, 1000),
+    } as unknown as StructureTower;
 
     const mineTransfer = vi.fn<(target: AnyStoreStructure, resource: ResourceConstant) => ScreepsReturnCode>(() => OK);
     const mineCarrier = {
       name: "mine_c",
       spawning: false,
       room: { name: "E28S57" },
-      pos: makePos(30, 32),
+      pos: makePos(28, 32),
       ticksToLive: 1000,
       memory: { role: CreepRole.CARRIER, logisticsJob: "mine-carrier", logisticsCargoMine: "mine-east" },
-      store: makeStore({ [RESOURCE_ENERGY]: 400 }, 400),
-      getActiveBodyparts: (p: BodyPartConstant) => (p === CARRY ? 8 : 4),
+      store: makeStore({ [RESOURCE_ENERGY]: 600 }, 600),
+      getActiveBodyparts: (p: BodyPartConstant) => (p === CARRY ? 12 : 6),
       transfer: mineTransfer,
       moveTo: vi.fn<() => ScreepsReturnCode>(() => OK),
     } as unknown as Creep;
 
     const hubTransfer = vi.fn<(target: AnyStoreStructure, resource: ResourceConstant) => ScreepsReturnCode>(() => OK);
-    const hubCarrier = {
+    const legacyHubCarrier = {
       name: "hub_c",
       spawning: false,
       room: { name: "E28S57" },
@@ -160,22 +164,22 @@ describe("E28S57 RCL6 storage-direct logistics, links, labs, and mineral harvest
         energyCapacityAvailable: 2300,
         getTerrain: () => ({ get: () => 0 }),
       },
-      creeps: [mineCarrier, hubCarrier],
+      creeps: [mineCarrier, legacyHubCarrier],
       sources: [
         { id: "se", pos: makePos(34, 39) },
         { id: "sw", pos: makePos(31, 40) },
       ],
-      structures: [spawn, centerLink, controllerLink, inputLab],
+      structures: [spawn, centerLink, controllerLink, lowTower],
       constructionSites: [],
       hostiles: [],
       spawns: [spawn],
-      towers: [],
+      towers: [lowTower],
       containers: [
         { id: "ce", pos: makePos(35, 38), store: makeStore({ [RESOURCE_ENERGY]: 1000 }, 2000) },
         { id: "cw", pos: makePos(30, 39), store: makeStore({ [RESOURCE_ENERGY]: 1000 }, 2000) },
       ],
       links: [centerLink, controllerLink],
-      labs: [inputLab],
+      labs: [],
       mineral: { id: "min", pos: makePos(2, 41), mineralType: RESOURCE_OXYGEN, mineralAmount: 50000 },
       roads: [],
       droppedEnergy: [],
@@ -186,30 +190,31 @@ describe("E28S57 RCL6 storage-direct logistics, links, labs, and mineral harvest
     } as unknown as RoomState;
 
     state.logistics = collectLogistics(state);
-    expect(state.logistics?.separateHubCarrier).toBe(true);
+    expect(state.logistics?.separateHubCarrier).toBe(false);
     expect(state.logistics?.controllerNeedsDelivery).toBe(false);
 
-    // 矿驳即使 spawn 缺电，也严格直卸 Storage，不去填 spawn。
+    // 遗留 hub-carrier 在 separateHubCarrier 关闭后自动交还余货给 Storage 自然退役。
+    runFixedRole(legacyHubCarrier, state);
+    expect(hubTransfer).toHaveBeenCalledWith(storage, RESOURCE_ENERGY);
+
+    // 单矿驳优先补产兵（spawn）。
     runFixedRole(mineCarrier, state);
-    expect(mineTransfer).toHaveBeenCalledWith(storage, RESOURCE_ENERGY);
+    expect(mineTransfer).toHaveBeenCalledWith(spawn, RESOURCE_ENERGY);
 
-    // 专职中枢车优先给缺电的 spawn 充能。
-    runFixedRole(hubCarrier, state);
-    expect(hubTransfer).toHaveBeenCalledWith(spawn, RESOURCE_ENERGY);
-
-    // Spawn 满电后，专职中枢车自动为 Center Link 充能以供控制器 Link 输电。
-    hubTransfer.mockClear();
+    // 产兵满后优先兜底低能塔。
+    mineTransfer.mockClear();
+    state.room.energyAvailable = 2300;
     spawn.store[RESOURCE_ENERGY] = 300;
-    runFixedRole(hubCarrier, state);
-    expect(hubTransfer).toHaveBeenCalledWith(centerLink, RESOURCE_ENERGY);
+    mineCarrier.pos = makePos(26, 21) as unknown as RoomPosition;
+    runFixedRole(mineCarrier, state);
+    expect(mineTransfer).toHaveBeenCalledWith(lowTower, RESOURCE_ENERGY);
 
-    // Center Link 也满后，空仓中枢车自动从 Storage 取氧气 O 补给输入 Lab。
-    const hubWithdraw = vi.fn<(target: AnyStoreStructure, resource: ResourceConstant, amount?: number) => ScreepsReturnCode>(() => OK);
-    hubCarrier.withdraw = hubWithdraw;
-    hubCarrier.store = makeStore({}, 400);
-    centerLink.store[RESOURCE_ENERGY] = 800;
-    runFixedRole(hubCarrier, state);
-    expect(hubWithdraw).toHaveBeenCalledWith(storage, RESOURCE_OXYGEN, 400);
+    // 塔达标后自动给 Center Link 充能以供控制器 Link 输电。
+    mineTransfer.mockClear();
+    lowTower.store[RESOURCE_ENERGY] = 800;
+    mineCarrier.pos = makePos(28, 32) as unknown as RoomPosition;
+    runFixedRole(mineCarrier, state);
+    expect(mineTransfer).toHaveBeenCalledWith(centerLink, RESOURCE_ENERGY);
   });
 
   it("spawns and runs mineral-miner only while mineralAmount > 0 and extractor cooldown is 0", () => {
@@ -238,24 +243,14 @@ describe("E28S57 RCL6 storage-direct logistics, links, labs, and mineral harvest
 
     const crew: Creep[] = [
       {
-        name: "hub",
-        spawning: false,
-        room: { name: "E28S57" },
-        pos: makePos(28, 32),
-        ticksToLive: 900,
-        memory: { role: CreepRole.CARRIER, logisticsJob: "hub-carrier" },
-        store: makeStore({}, 400),
-        getActiveBodyparts: () => 8,
-      } as unknown as Creep,
-      {
         name: "mc",
         spawning: false,
         room: { name: "E28S57" },
         pos: makePos(30, 32),
         ticksToLive: 900,
         memory: { role: CreepRole.CARRIER, logisticsJob: "mine-carrier" },
-        store: makeStore({}, 400),
-        getActiveBodyparts: () => 8,
+        store: makeStore({}, 600),
+        getActiveBodyparts: (p: BodyPartConstant) => (p === CARRY ? 12 : 6),
       } as unknown as Creep,
       {
         name: "me",

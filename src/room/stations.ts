@@ -87,10 +87,17 @@ export function planBuilderStations(
       );
     };
 
+    const isRoad = (p: Coord): boolean => {
+      const cell = coordKey(p);
+      return builtRoads.has(cell) || compiled.roadKeys.has(cell);
+    };
+    const primaryDepot = depots.find((d) => d.structureType === STRUCTURE_STORAGE) ?? depots[0];
+
     const prev = builder.memory.builderStation;
-    let pos: Coord | undefined = prev && valid(prev, true) ? prev : undefined;
-    if (!pos && valid(builder.pos) && !builtRoads.has(current) && !compiled.roadKeys.has(current)) {
-      pos = { x: builder.pos.x, y: builder.pos.y };
+    let pos: Coord | undefined = prev && valid(prev, true) && !isRoad(prev) ? prev : undefined;
+    if (!pos && valid(builder.pos) && !isRoad(builder.pos)) {
+      const curNearDepot = depots.some((d) => chebyshev(builder.pos, d.pos) <= 1);
+      if (curNearDepot) pos = { x: builder.pos.x, y: builder.pos.y };
     }
     if (!pos) {
       let bestScore = Infinity;
@@ -98,10 +105,12 @@ export function planBuilderStations(
         for (let x = primary.pos.x - BUILDER_WORK_RANGE; x <= primary.pos.x + BUILDER_WORK_RANGE; x += 1) {
           const p = { x, y };
           if (!valid(p)) continue;
-          const cell = coordKey(p);
-          const onRoad = builtRoads.has(cell) || compiled.roadKeys.has(cell);
+          const onRoad = isRoad(p);
           const nearDepot = depots.some((d) => chebyshev(p, d.pos) <= 1);
-          const score = Number(onRoad) * 100 + Number(!nearDepot) * 50 + chebyshev(p, builder.pos);
+          const depotDist = primaryDepot ? chebyshev(p, primaryDepot.pos) : 0;
+          let coveredSites = 0;
+          for (const site of sites) if (chebyshev(p, site.pos) <= BUILDER_WORK_RANGE) coveredSites += 1;
+          const score = Number(onRoad) * 1000 + Number(!nearDepot) * 200 + depotDist * 20 - coveredSites * 5 + chebyshev(p, builder.pos);
           if (score < bestScore) {
             bestScore = score;
             pos = p;

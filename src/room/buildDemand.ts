@@ -30,29 +30,18 @@ export function calculateBuilderDemand(
 
   const lifetimeWork = CREEP_LIFE_TIME * BUILD_POWER;
   const builderCapacity = (builder: BuilderCapacity) => builder.workParts * Math.max(0, builder.ticksToLive ?? CREEP_LIFE_TIME) * BUILD_POWER;
-  const activeWorkParts = builders.reduce(
-    (total, builder) => total + ((builder.ticksToLive ?? CREEP_LIFE_TIME) > replacementLead ? Math.max(0, builder.workParts) : 0),
-    0,
-  );
-  const pendingWorkPartCount = spawningWorkParts.reduce((total, workParts) => total + Math.max(0, workParts), 0);
-  let coveredProgress = spawningWorkParts.reduce((total, workParts) => total + workParts * lifetimeWork, 0);
-  let activeBuilderLimit = 0;
-
   const orderedBuilders = builders.filter((builder) => builder.workParts > 0).sort((a, b) => builderCapacity(b) - builderCapacity(a));
-  for (const builder of orderedBuilders) {
-    if (coveredProgress >= remainingProgress) break;
-    coveredProgress += builderCapacity(builder);
-    activeBuilderLimit += 1;
-  }
+  const primaryBuilder = orderedBuilders[0];
+  const activeBuilderLimit = primaryBuilder ? 1 : 0;
 
-  const totalCapacity = coveredProgress + orderedBuilders.slice(activeBuilderLimit).reduce((total, builder) => total + builderCapacity(builder), 0);
-  const capacityDeficit = Math.ceil(Math.max(0, remainingProgress - totalCapacity) / lifetimeWork);
-  const availableWorkParts = Math.max(0, maxWorkParts - activeWorkParts - pendingWorkPartCount);
+  const hasHealthyBuilder = Boolean(primaryBuilder && (primaryBuilder.ticksToLive ?? CREEP_LIFE_TIME) > replacementLead);
+  const pendingCount = spawningWorkParts.length;
   const minimumWorkParts = Math.min(5, Math.max(1, maxWorkParts));
+  const neededWorkParts = Math.ceil(remainingProgress / lifetimeWork);
   const workPartsToSpawn =
-    capacityDeficit > 0 && availableWorkParts >= minimumWorkParts ? Math.min(availableWorkParts, Math.max(minimumWorkParts, capacityDeficit)) : 0;
+    !hasHealthyBuilder && pendingCount === 0 && maxWorkParts >= minimumWorkParts ? Math.min(maxWorkParts, Math.max(minimumWorkParts, neededWorkParts)) : 0;
   const buildersToSpawn = workPartsToSpawn > 0 ? 1 : 0;
-  const targetBuilderCount = activeBuilderLimit + spawningWorkParts.length + buildersToSpawn;
+  const targetBuilderCount = activeBuilderLimit + pendingCount + buildersToSpawn;
 
   return { remainingProgress, workPartsToSpawn, buildersToSpawn, activeBuilderLimit, targetBuilderCount };
 }

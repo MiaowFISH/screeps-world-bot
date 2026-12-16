@@ -35,11 +35,12 @@ describe("getCarrierBody", () => {
 });
 
 describe("getBuilderBody", () => {
-  it("keeps a room-sized WORK minimum while allowing lower-capacity rooms to scale down", () => {
-    expect(getBuilderBody(1300, 10)).toEqual([...Array.from({ length: 10 }, () => WORK), CARRY, MOVE, MOVE, MOVE]);
-    expect(getBuilderBody(1300, 1)).toEqual([...Array.from({ length: 5 }, () => WORK), CARRY, MOVE, MOVE]);
-    expect(getBodyCost(getBuilderBody(800, 50))).toBe(750);
-    expect(getBuilderBody(550, 50, 1)).toEqual([...Array.from({ length: 4 }, () => WORK), CARRY, MOVE, MOVE]);
+  it("caps Builder at 10W2C3M with 2 CARRY buffer and scales down cleanly for lower-capacity rooms", () => {
+    expect(getBuilderBody(1300, 10)).toEqual([...Array.from({ length: 10 }, () => WORK), CARRY, CARRY, MOVE, MOVE, MOVE]);
+    expect(getBuilderBody(2300, 50)).toEqual([...Array.from({ length: 10 }, () => WORK), CARRY, CARRY, MOVE, MOVE, MOVE]);
+    expect(getBuilderBody(1300, 1)).toEqual([...Array.from({ length: 5 }, () => WORK), CARRY, CARRY, MOVE, MOVE]);
+    expect(getBodyCost(getBuilderBody(800, 50))).toBe(800);
+    expect(getBuilderBody(550, 50, 1)).toEqual([...Array.from({ length: 3 }, () => WORK), CARRY, CARRY, MOVE, MOVE]);
     expect(getBuilderBody(200, 5)).toEqual([]);
   });
 });

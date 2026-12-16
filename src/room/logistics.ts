@@ -50,7 +50,7 @@ export function targetCarrierCarry(blueprint: RoomBlueprint, job: LogisticsJob |
   if (job === "mine-carrier") return blueprint.mineCarrierCarry ?? 6;
   if (job === "mine-relief-carrier") return 6;
   if (job === "hub-carrier") return blueprint.hubCarrierCarry ?? 4;
-  if (job === "supplier" || job === "builder-carrier") return 6;
+  if (job === "supplier" || job === "builder-carrier") return 12;
   if (job === "controller-carrier") return 8;
   if (job === "tower-carrier") return 4;
   if (job === "mineral-carrier") return 6;
@@ -138,7 +138,7 @@ function needsJob(workers: ReadonlyMap<LogisticsJob, Creep[]>, pending: Readonly
   return crew.length === 0 || (crew.length === 1 && (crew[0].ticksToLive ?? Infinity) <= lead);
 }
 
-/** 先盘点并借调空闲/冗余的现役 Carrier 顶岗，断供时允许暂借施工或控制器补给车。 */
+/** 先盘点并借调空闲/冗余的现役 Carrier 顶岗，断供时允许暂借施工或控制器补给车；仍有冗余且有施工需求时转岗支援 Builder。 */
 function reuseSpareCarriers(
   state: RoomState,
   blueprint: RoomBlueprint,
@@ -147,6 +147,7 @@ function reuseSpareCarriers(
   pending: ReadonlySet<LogisticsJob>,
   needed: Readonly<Record<string, boolean>>,
   starved: boolean,
+  supplierTargetCount: number,
 ): void {
   const jobs: LogisticsJob[] = separateHub
     ? ["hub-carrier", "mine-carrier", "controller-carrier"]
@@ -164,6 +165,14 @@ function reuseSpareCarriers(
     )
     .sort(compareByPartThenTtl(CARRY));
 
+  const isSpare = (c: Creep): boolean => {
+    if (c.memory.towerCarrierRetiring === true) return false;
+    const prev = c.memory.logisticsJob;
+    if (!prev || (!needed[prev] && c.store.getUsedCapacity() === 0)) return true;
+    const prevCrew = workers.get(prev) ?? [];
+    return prevCrew.length > 1 && prevCrew[0] !== c;
+  };
+
   for (const job of jobs) {
     const lead = CARRIER_LEAD[job] ?? 45;
     const minCarry = targetCarrierCarry(blueprint, job);
@@ -172,10 +181,8 @@ function reuseSpareCarriers(
       if (c.memory.logisticsJob === job || c.memory.towerCarrierRetiring === true) return false;
       if ((c.ticksToLive ?? 0) <= Math.max(lead, CARRIER_REASSIGN_MIN_TTL)) return false;
       if (!starved && c.getActiveBodyparts(CARRY) < minCarry) return false;
+      if (isSpare(c)) return true;
       const prev = c.memory.logisticsJob;
-      if (!prev || (!needed[prev] && c.store.getUsedCapacity() === 0)) return true;
-      const prevCrew = workers.get(prev) ?? [];
-      if (prevCrew.length > 1 && prevCrew[0] !== c) return true;
       return starved && (job === "hub-carrier" || job === "mine-carrier") && (prev === "supplier" || prev === "controller-carrier");
     });
     if (!candidate) continue;
@@ -193,6 +200,30 @@ function reuseSpareCarriers(
     const list = workers.get(job);
     if (list) list.push(candidate);
     else workers.set(job, [candidate]);
+  }
+
+  if (supplierTargetCount > 0) {
+    const maxActiveSuppliers = Math.max(supplierTargetCount, 2);
+    const suppliers = workers.get("supplier") ?? [];
+    for (const candidate of all) {
+      if (suppliers.length >= maxActiveSuppliers) break;
+      if (candidate.memory.logisticsJob === "supplier" || (candidate.ticksToLive ?? 0) <= CARRIER_REASSIGN_MIN_TTL) continue;
+      if (!isSpare(candidate)) continue;
+      const prev = candidate.memory.logisticsJob;
+      if (prev) {
+        const next = (workers.get(prev) ?? []).filter((c) => c !== candidate);
+        if (next.length > 0) workers.set(prev, next);
+        else workers.delete(prev);
+      }
+      candidate.memory.role = CreepRole.SUPPLIER;
+      candidate.memory.logisticsJob = "supplier";
+      delete candidate.memory.logisticsMine;
+      delete candidate.memory.logisticsCargoMine;
+      delete candidate.memory.stuck;
+      suppliers.push(candidate);
+      workers.set("supplier", suppliers);
+    }
+    suppliers.sort(compareByPartThenTtl(CARRY));
   }
 }
 
@@ -298,9 +329,11 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     maxBuilderBody.length * CREEP_SPAWN_TIME,
   );
   const builderLimit = builderDemand.activeBuilderLimit;
-  const supplierTargetCount = hub || storage ? targetSupplierCount(builderDemand.targetBuilderCount) : 0;
   const depots = [hub, northBox, storage].filter((d): d is StructureContainer | StructureStorage => d !== undefined);
   const builderStations = planBuilderStations(state, blueprint, builders, builderSites, builderLimit, depots);
+  const allBuildersSelfSupplied =
+    builderStations.length > 0 && builderStations.length >= builderDemand.targetBuilderCount && builderStations.every((s) => s.depots.length > 0);
+  const supplierTargetCount = (hub || storage) && !allBuildersSelfSupplied ? targetSupplierCount(builderDemand.targetBuilderCount) : 0;
 
   const mineEnergy = MINE_JOBS.reduce((sum, job) => sum + (mines[job]?.box.store[RESOURCE_ENERGY] ?? 0), 0);
   const mineHaulRelief =
@@ -338,6 +371,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
       "controller-carrier": Boolean(!hasControllerLink && controllerBox),
     },
     !hasBuffer,
+    supplierTargetCount,
   );
 
   return {
@@ -400,7 +434,7 @@ export function getLogisticsBody(
   }
   if (job === "mineral-miner") return getMineralMinerBody(budget);
   if (job === "mineral-carrier") return getMineralCarrierBody(budget);
-  if (job === "supplier" || job === "builder-carrier" || role === CreepRole.SUPPLIER) return getCarrierBody(8, 4, budget);
+  if (job === "supplier" || job === "builder-carrier" || role === CreepRole.SUPPLIER) return getCarrierBody(12, 6, budget);
   if (job === "controller-carrier") return getCarrierBody(8, 4, budget);
   if (job === "tower-carrier") return getCarrierBody(4, 2, budget);
   if (role === CreepRole.BUILDER) return getBuilderBody(budget, builderWorkParts, builderMinimumWorkParts);
@@ -484,8 +518,12 @@ function nextAssignment(state: RoomState, logistics: LogisticsState): Assignment
   }
 
   const suppliers = workers.get("supplier") ?? [];
-  const supplierReplacementDue = pendingSupplierCount === 0 && suppliers.some((supplier) => (supplier.ticksToLive ?? Infinity) <= CARRIER_LEAD.supplier);
-  if (supplierTargetCount > 0 && (suppliers.length + pendingSupplierCount < supplierTargetCount || supplierReplacementDue)) {
+  const minSupplierCarry = getLogisticsBody(blueprint, CreepRole.SUPPLIER, "supplier", state.room.energyCapacityAvailable).filter(
+    (part) => part === CARRY,
+  ).length;
+  const specSuppliers = minSupplierCarry > 0 ? suppliers.filter((s) => s.getActiveBodyparts(CARRY) >= minSupplierCarry) : suppliers;
+  const supplierReplacementDue = pendingSupplierCount === 0 && specSuppliers.some((supplier) => (supplier.ticksToLive ?? Infinity) <= CARRIER_LEAD.supplier);
+  if (supplierTargetCount > 0 && (specSuppliers.length + pendingSupplierCount < supplierTargetCount || supplierReplacementDue)) {
     return { role: CreepRole.SUPPLIER, job: "supplier" };
   }
   if (builderDemand.buildersToSpawn > 0) return { role: CreepRole.BUILDER };
