@@ -329,7 +329,7 @@ export function collectLogistics(state: RoomState): LogisticsState | undefined {
     maxBuilderBody.length * CREEP_SPAWN_TIME,
   );
   const builderLimit = builderDemand.activeBuilderLimit;
-  const depots = [hub, northBox, storage].filter((d): d is StructureContainer | StructureStorage => d !== undefined);
+  const depots = [hub, storage].filter((d): d is StructureContainer | StructureStorage => d !== undefined);
   const builderStations = planBuilderStations(state, blueprint, builders, builderSites, builderLimit, depots);
   const allBuildersSelfSupplied =
     builderStations.length > 0 && builderStations.length >= builderDemand.targetBuilderCount && builderStations.every((s) => s.depots.length > 0);

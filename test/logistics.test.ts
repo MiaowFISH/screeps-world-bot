@@ -416,7 +416,7 @@ describe("unified fixed logistics", () => {
       id: "supplier-1",
       name: "Supplier_E28S57_1",
       spawning: false,
-      pos: makePos(27, 37),
+      pos: makePos(26, 38),
       ticksToLive: 1200,
       memory: { role: CreepRole.SUPPLIER, logisticsJob: "supplier" } as CreepMemory,
       store: { [RESOURCE_ENERGY]: 600 },
@@ -950,6 +950,211 @@ describe("unified fixed logistics", () => {
       expect(spareMineCarrier.memory.logisticsJob).toBe("supplier");
       expect(logistics.workers.get("supplier")).toContain(spareMineCarrier);
       expect(logistics.workers.get("mine-carrier")).toEqual([primaryMineCarrier]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("does not treat northBox as a Builder self-supply depot when hub is retired", () => {
+    const northBox = {
+      id: "nb",
+      structureType: STRUCTURE_CONTAINER,
+      pos: makePos(30, 31),
+      store: { [RESOURCE_ENERGY]: 220, getFreeCapacity: () => 1780 },
+    };
+    const storage = {
+      id: "st",
+      structureType: STRUCTURE_STORAGE,
+      pos: makePos(29, 33),
+      store: { [RESOURCE_ENERGY]: 600_000, getFreeCapacity: () => 400_000 },
+    };
+    const builder = {
+      id: "b1",
+      name: "Builder_E28S57_84910316",
+      spawning: false,
+      room: { name: "E28S57" },
+      pos: makePos(31, 32),
+      ticksToLive: 454,
+      memory: { role: CreepRole.BUILDER, workParts: 10, builderStation: { x: 31, y: 32 } } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 0, getFreeCapacity: () => 100 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === WORK ? 10 : p === CARRY ? 2 : 3),
+    } as unknown as Creep;
+
+    const state = {
+      room: {
+        name: "E28S57",
+        controller: { my: true, level: 6 },
+        memory: {},
+        storage,
+        energyAvailable: 2300,
+        energyCapacityAvailable: 2300,
+        find: () => [],
+        getTerrain: () => ({ get: () => 0 }),
+      },
+      creeps: [builder],
+      sources: [
+        { id: "se", pos: makePos(34, 39) },
+        { id: "sw", pos: makePos(31, 40) },
+      ],
+      structures: [],
+      constructionSites: [{ id: "link1", my: true, structureType: STRUCTURE_LINK, pos: makePos(29, 32), progress: 60, progressTotal: 5000 }],
+      hostiles: [],
+      spawns: [],
+      towers: [],
+      containers: [northBox],
+      roads: [],
+      droppedEnergy: [],
+      droppedResources: [],
+      tombstones: [],
+      damagedStructures: [],
+      spawningMemories: [],
+    } as unknown as RoomState;
+
+    vi.stubGlobal("Game", { time: 703 });
+    try {
+      const logistics = collectLogistics(state)!;
+      const station = logistics.builderStations[0];
+      expect(station).toBeDefined();
+      expect(station.depots).toEqual([]);
+      expect(logistics.supplierTargetCount).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("moves a Supplier off the road onto an off-road supply spot next to the Builder", () => {
+    const transfer = vi.fn<() => ScreepsReturnCode>(() => OK);
+    const moveByPath = vi.fn<() => ScreepsReturnCode>(() => OK);
+    const builder = {
+      id: "b1",
+      name: "Builder_E28S57_84910316",
+      spawning: false,
+      room: { name: "E28S57" },
+      pos: makePos(31, 32),
+      ticksToLive: 454,
+      memory: { role: CreepRole.BUILDER, workParts: 10, builderStation: { x: 31, y: 32 } } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 0, getFreeCapacity: () => 100 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === WORK ? 10 : p === CARRY ? 2 : 3),
+    } as unknown as Creep;
+
+    // Supplier 站在主干道/港口 (30,32) 上，紧邻 Builder (31,32)；应边喂能边挪到离路格 (30,31)。
+    const supplier = {
+      id: "s1",
+      name: "Supplier_E28S57_84910262",
+      spawning: false,
+      room: {
+        name: "E28S57",
+        find: () => [],
+        getTerrain: () => ({ get: () => 0 }),
+      },
+      pos: makePos(30, 32),
+      fatigue: 0,
+      ticksToLive: 400,
+      body: [{ type: CARRY }, { type: MOVE }],
+      memory: { role: CreepRole.SUPPLIER, logisticsJob: "supplier" } as CreepMemory,
+      store: { [RESOURCE_ENERGY]: 600, getFreeCapacity: () => 0 },
+      getActiveBodyparts: (p: BodyPartConstant) => (p === CARRY ? 12 : p === MOVE ? 6 : 0),
+      transfer,
+      moveByPath,
+    } as unknown as Creep;
+
+    const storage = {
+      id: "st",
+      structureType: STRUCTURE_STORAGE,
+      pos: makePos(29, 33),
+      store: { [RESOURCE_ENERGY]: 600_000, getFreeCapacity: () => 400_000 },
+    };
+    const extensions = [
+      { id: "e1", structureType: STRUCTURE_EXTENSION, pos: makePos(32, 31) },
+      { id: "e2", structureType: STRUCTURE_EXTENSION, pos: makePos(30, 33) },
+      { id: "e3", structureType: STRUCTURE_EXTENSION, pos: makePos(32, 33) },
+    ];
+    const roads = [
+      { structureType: STRUCTURE_ROAD, pos: makePos(30, 32) },
+      { structureType: STRUCTURE_ROAD, pos: makePos(31, 31) },
+      { structureType: STRUCTURE_ROAD, pos: makePos(31, 33) },
+      { structureType: STRUCTURE_ROAD, pos: makePos(32, 32) },
+    ];
+    const room = {
+      name: "E28S57",
+      controller: { my: true, level: 6, pos: makePos(24, 10) },
+      storage,
+      find: (type: number) => (type === FIND_STRUCTURES ? [...extensions, ...roads, storage] : []),
+      getTerrain: () => ({ get: () => 0 }),
+    };
+    (supplier as unknown as { room: typeof room }).room = room;
+
+    const claimedStandKeys = new Set<string>();
+    const state = {
+      room,
+      creeps: [builder, supplier],
+      constructionSites: [{ id: "link1", my: true, structureType: STRUCTURE_LINK, pos: makePos(29, 32), progress: 60, progressTotal: 5000 }],
+      structures: [...extensions, storage],
+      containers: [{ id: "nb", structureType: STRUCTURE_CONTAINER, pos: makePos(30, 31), store: { [RESOURCE_ENERGY]: 220 } }],
+      roads,
+      roadKeys: new Set(["30,32", "31,31", "31,33", "32,32"]),
+      hostiles: [],
+      droppedEnergy: [],
+      tombstones: [],
+      spawns: [],
+      sources: [],
+      spawningMemories: [],
+      damagedStructures: [],
+      claimedStandKeys,
+      logistics: {
+        blueprint: getRoomBlueprint("E28S57")!,
+        storage,
+        builderStations: [{ builder, pos: { x: 31, y: 32 }, site: { pos: makePos(29, 32) }, depots: [] }],
+        supplierTargetCount: 1,
+        builderSupplyClaims: new Set<string>(),
+        hubWithdrawn: 0,
+        depotWithdrawals: new Map<string, number>(),
+        workers: new Map([["supplier", [supplier]]]),
+      },
+    } as unknown as RoomState;
+
+    vi.stubGlobal("Game", { time: 704 });
+    vi.stubGlobal("ERR_NOT_FOUND", -5);
+    vi.stubGlobal("FIND_SOURCES", 105);
+    vi.stubGlobal("FIND_CONSTRUCTION_SITES", 111);
+    vi.stubGlobal("FIND_CREEPS", 101);
+    vi.stubGlobal("FIND_POWER_CREEPS", 119);
+    vi.stubGlobal("OBSTACLE_OBJECT_TYPES", ["extension", "storage", "link"]);
+    vi.stubGlobal("PathFinder", {
+      CostMatrix: class {
+        private data = new Uint8Array(2500);
+        set(x: number, y: number, v: number) {
+          this.data[y * 50 + x] = v;
+        }
+        get(x: number, y: number) {
+          return this.data[y * 50 + x];
+        }
+        clone() {
+          const copy = new (this.constructor as new () => this)();
+          copy.data.set(this.data);
+          return copy;
+        }
+      },
+      search: (_origin: RoomPosition, goal: { pos: RoomPosition }) => ({ path: [goal.pos], incomplete: false }),
+    });
+    vi.stubGlobal(
+      "RoomPosition",
+      class {
+        constructor(
+          public x: number,
+          public y: number,
+          public roomName: string,
+        ) {}
+        getRangeTo(other: { x: number; y: number }) {
+          return Math.max(Math.abs(this.x - other.x), Math.abs(this.y - other.y));
+        }
+      },
+    );
+    try {
+      expect(runFixedRole(supplier, state)).toBe(true);
+      expect(transfer).toHaveBeenCalledWith(builder, RESOURCE_ENERGY, 100);
+      expect(claimedStandKeys.has("30,31")).toBe(true);
+      expect(moveByPath).toHaveBeenCalledTimes(1);
     } finally {
       vi.unstubAllGlobals();
     }

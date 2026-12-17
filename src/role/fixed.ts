@@ -2,8 +2,9 @@ import { blueprintRoadKeys, MINE_JOBS, type MineJob, type UpgradeJob } from "../
 import { LOOSE_ENERGY_PICKUP_RANGE, TOWER_ENERGY_PRIORITY_THRESHOLD } from "../room/energy.js";
 import { isUnderSpecCarrier, refillAmount, TOWER_CARRIER_HUB_RESERVE, type LogisticsState } from "../room/logistics.js";
 import type { RoomState } from "../room/roomState.js";
+import { pickSupplySpot } from "../room/stations.js";
 import { CreepRole } from "../types.js";
-import { sameCoord, type Coord } from "../utils/coord.js";
+import { coordKey, sameCoord, type Coord } from "../utils/coord.js";
 import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
 import { deliverEnergy, findEnergyTarget } from "./energy.js";
 
@@ -185,9 +186,11 @@ function runBuilderSupplier(creep: Creep, state: RoomState, logistics: Logistics
     )[0];
     if (!target) return park(creep, state);
     const builderAtStation = sameCoord(target.builder.pos, target.pos);
-    if (creep.pos.isNearTo(target.builder)) {
-      const free = target.builder.store.getFreeCapacity(RESOURCE_ENERGY);
-      if (free > 0) creep.transfer(target.builder, RESOURCE_ENERGY, Math.min(free, creep.store[RESOURCE_ENERGY]));
+    const builderFree = target.builder.store.getFreeCapacity(RESOURCE_ENERGY);
+    let transferred = 0;
+    if (creep.pos.isNearTo(target.builder) && builderFree > 0) {
+      const amount = Math.min(builderFree, creep.store[RESOURCE_ENERGY]);
+      if (creep.transfer(target.builder, RESOURCE_ENERGY, amount) === OK) transferred = amount;
     }
     if (!builderAtStation) {
       if (sameCoord(creep.pos, target.pos) || creep.pos.isNearTo(target.builder)) {
@@ -195,8 +198,19 @@ function runBuilderSupplier(creep: Creep, state: RoomState, logistics: Logistics
       } else {
         moveCreepTo(creep, new RoomPosition(target.pos.x, target.pos.y, state.room.name), { range: 2 });
       }
-    } else if (!creep.pos.isNearTo(target.builder)) {
-      moveCreepTo(creep, target.builder.pos, { range: 1 });
+    } else {
+      const spot = pickSupplySpot(state, logistics.blueprint, target.pos, creep);
+      if (spot?.clear) {
+        state.claimedStandKeys?.add(coordKey(spot.pos));
+        moveToTile(creep, spot.pos);
+      } else if (builderFree <= transferred) {
+        park(creep, state, [target.pos]);
+      } else if (spot) {
+        state.claimedStandKeys?.add(coordKey(spot.pos));
+        moveToTile(creep, spot.pos);
+      } else if (!creep.pos.isNearTo(target.builder)) {
+        moveCreepTo(creep, target.builder.pos, { range: 1 });
+      }
     }
     logistics.builderSupplyClaims.add(target.builder.id);
     return;
