@@ -14,10 +14,8 @@
  *   }
  *
  * Terrain encoding (official API `?encoded=1`): "0" plain, "1" wall, "2" swamp,
- * row-major (`y * 50 + x`). Note: object coordinates returned by
- * `/api/game/room-objects` do not line up with this index (see
- * docs/MMO-STATUS.md §3.4); they are stored verbatim and the analyzer reports
- * both interpretations.
+ * row-major (`y * 50 + x`). `/api/game/room-objects` uses the same engine grid;
+ * natural objects (source/controller/mineral) may sit on wall tiles.
  *
  * Usage:
  *   bun scripts/map-pull.ts                        # current rooms + radius 1

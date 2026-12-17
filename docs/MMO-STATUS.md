@@ -138,32 +138,14 @@
 - `W22N19` 有 3 个 road 工地，创建时间为 2026-06-18（两个）和 2026-11-09（一个），说明近期有玩家经过或正在铺路。
 - 三个房间周边还有实测自由、2-source、无 spawn 的 `W19N21`、`W23N19`，可作为后续 GCL 提升后的扩张点。
 - 周边玩家房不是空房：`/api/game/room-objects` 显示上述 RCL7/8 房间各有 2–5 个 creep 和 6 个 tower。它们当前是否运行代码、是否具有攻击性**未确认**（见 3.1 中 `room-overview` 统计不可用的限制）。
-- REST 的 `room-terrain` 墙层与 `room-objects` 的 source/controller 坐标不重合（在 MMO 和私有服 DB 都可复现），因此 spawn 坐标以 terrain 的可行走格为准；source/controller 的实际位置请在游戏内确认。
+- 自然对象（source/controller/mineral）可能生成在墙格上；`room-terrain` 与 `room-objects` 使用同一 `y*50+x` 坐标网格。spawn 坐标仍以 3x3 可行走格为准，source/controller 坐标可直接采用 `room-objects` 返回值。
 
-### 3.4 地形索引核对
+### 3.4 地形索引与自然对象
 
-`/api/game/room-terrain` 只返回 wall/swamp 条目（plain 省略）。按 2500 格重建字符串后，用两种索引分别展开：
-
-- `y*50+x`（行优先）。engine 使用该索引：`screeps/engine` 的 `src/game/rooms.js` 用 `staticTerrainData[id][y*50+x]`，`src/utils.js` 的 `decodeTerrain` 也是 `charAt(y*50+x)`。
-- `x*50+y`（列优先/转置）。
-
-逐房实测：
-
-| 房间 | 候选坐标 | 该格 A / B | 3x3 全非墙 A / B | source+controller+mineral 落在墙上的数量 A / B |
-| --- | --- | --- | --- | --- |
-| `W21N22` | (37,26) | swamp / swamp | 是 / 是 | 4/4 / **0/4** |
-| `W22N23` | (22,34) | plain / plain | 是 / 是 | 4/4 / 2/4 |
-| `W22N19` | (41,44) | plain / plain | 是 / 是 | 4/4 / **1/4** |
-| `W34S28` | (12,25) | swamp / plain | 是 / 是 | 3/3 / 1/3 |
-
-结论：
-
-- `x*50+y` 与 source/mineral 坐标一致（`W21N22` 4 个静态对象全部非墙；`W22N19` 3/4；`W22N23` 2/4）。
-- `y*50+x` 与玩家结构/creep 坐标一致：在 `W47S15` 上实测 154 个结构用 A 索引 0 个落在墙、13 个 creep 用 A 索引 0 个落在墙；换 B 索引分别有 18/154、4/13 落在墙。
-- 因此两种索引无法同时解释所有对象：静态对象（source/controller/mineral）与动态对象（road/spawn/creep）在 REST 输出中使用不同坐标口径；controller 在 `W22N19`/`W22N23` 两种索引下都是 wall，无法据它判别。
-- place-spawn 的合法性最终由 engine 的地形索引决定，即 `y*50+x`；为同时容忍 REST 的口径差异，选 A、B 两种索引下 3x3 全为 plain/swamp 的格子。
-- 原候选坐标的核对结果：`W21N22` (36,26) 在 A 索引下 3x3 含墙（B 下安全）；`W22N23` (6,8) 在 B 索引下自身是 wall、3x3 也含墙；`W22N19` (40,42) 在 B 索引下自身是 wall、3x3 也含墙。上表已换成两种索引都安全的坐标。
-- 之前建议的 `(40,42)` 已废弃。
+- `/api/game/room-terrain?encoded=1` 返回 2500 字符串，索引 `y*50+x`：`0` plain、`1` wall、`2` swamp；engine 源码 `staticTerrainData[id][y*50+x]` 与 `/api/game/room-terrain` 非编码输出逐格一致。
+- `/api/game/room-objects` 的坐标与 terrain 使用同一 `y*50+x` 网格；source/controller/mineral 等自然对象可能直接生成在墙格上（MMO `E28S57`/`E27S57` 与私有服 `W9N9` 均实测如此），玩家建筑、creep 与 terrain 完全对齐。
+- 自然对象所在格即使为墙，仍可从相邻可行走格采集/升级；路径终点统一取对象相邻的可行走格。
+- spawn 选址仍要求 3x3 全为 plain/swamp，避免贴墙或入口被堵。
 
 ### 3.5 B 方案：novice 区 1-source 自由房
 

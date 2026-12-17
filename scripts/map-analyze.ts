@@ -7,11 +7,9 @@
  * index `y * 50 + x` (row-major, the same order the engine uses in
  * `staticTerrainData[id][y*50+x]`): "0" plain, "1" wall, "2" swamp.
  *
- * Coordinate caveat: `/api/game/room-objects` returns source/controller/mineral
- * coordinates that do NOT align with this index (REST uses a transposed
- * convention in practice, see docs/MMO-STATUS.md §3.4). Objects are reported as
- * returned, and each one is checked against both `y*50+x` and `x*50+y` so the
- * mismatch stays visible instead of silently placing sources on walls.
+ * Natural objects (source/controller/mineral) may be generated on wall tiles.
+ * REST object coordinates use the same `y*50+x` engine grid as the terrain;
+ * paths to those objects therefore end on a walkable adjacent tile.
  *
  * Exit / path cost model: moves are 4-directional; entering plain costs 1,
  * swamp costs 2, walls are impassable. The path starts at the room center
@@ -78,8 +76,7 @@ interface ObjectAlignment {
   type: string;
   x: number;
   y: number;
-  terrainAtYX: string;
-  terrainAtXY: string;
+  terrainAt: string;
 }
 
 interface ExitStats {
@@ -262,7 +259,6 @@ const roomSquare = (anchor: string, radius: number): string[] => {
 };
 
 const terrainAt = (terrain: string, x: number, y: number): string => terrain[y * SIZE + x] ?? "?";
-const terrainAtTransposed = (terrain: string, x: number, y: number): string => terrain[x * SIZE + y] ?? "?";
 
 const countTerrain = (terrain: string): TerrainCounts => {
   let wall = 0;
@@ -370,8 +366,7 @@ const alignObject = (terrain: string, type: string, x: number, y: number): Objec
   type,
   x,
   y,
-  terrainAtYX: TERRAIN_LABEL[terrainAt(terrain, x, y)] ?? terrainAt(terrain, x, y),
-  terrainAtXY: TERRAIN_LABEL[terrainAtTransposed(terrain, x, y)] ?? terrainAtTransposed(terrain, x, y),
+  terrainAt: TERRAIN_LABEL[terrainAt(terrain, x, y)] ?? terrainAt(terrain, x, y),
 });
 
 const analyzeRoom = (cache: RoomCache): RoomAnalysis => {
@@ -646,9 +641,7 @@ const printPaths = (room: string, data: PathData): void => {
   console.log(
     "  Road suggestions below are ranked by fatigue saved per traversal, then straight-run length; the score is a ranking value, not a speed forecast.",
   );
-  console.log(
-    "  Coordinate note: terrain uses y*50+x; REST room-objects tiles for sources/controller can read as wall due to the transposition quirk, so paths end on adjacent tiles.",
-  );
+  console.log("  Coordinate note: terrain uses y*50+x; natural objects may sit on wall tiles, so paths end on an adjacent walkable tile.");
   for (const profile of data.profiles) {
     console.log("");
     console.log(
@@ -674,9 +667,8 @@ const describeController = (controller: ControllerSummary | null): string => {
   return `${owner}, level ${controller.level ?? "?"}, at (${controller.x},${controller.y})`;
 };
 
-// ASCII map: terrain base with object markers. Lowercase markers mean the object
-// coordinate lands on a wall under the engine `y*50+x` index (transposed REST
-// coordinates), see the module comment.
+// ASCII map: terrain base with object markers. Lowercase markers highlight an
+// object standing on a wall tile (normal for natural sources/controller/mineral).
 const renderMap = (analysis: RoomAnalysis, terrain: string): string[] => {
   const grid: string[][] = [];
   for (let y = 0; y < SIZE; y += 1) {
@@ -732,15 +724,14 @@ const printDetail = (analysis: RoomAnalysis, terrain: string): void => {
     console.log("  Nearest exit: none (fully walled)");
   }
 
-  console.log("  Object coordinate check — y*50+x (engine/terrain) vs x*50+y (transposed):");
+  console.log("  Object terrain (natural objects may sit on wall tiles):");
   for (const object of analysis.objectAlignment) {
-    const mismatch = object.terrainAtYX === "wall" && object.terrainAtXY !== "wall" ? "  [mismatch: REST objects align with transposed index]" : "";
-    console.log(`    ${pad(object.type, 11)}(${object.x},${object.y})  y*50+x=${object.terrainAtYX}  x*50+y=${object.terrainAtXY}${mismatch}`);
+    console.log(`    ${pad(object.type, 11)}(${object.x},${object.y})  y*50+x=${object.terrainAt}`);
   }
 
   console.log("");
   console.log("  Map: # wall, ~ swamp, . plain, S source, C controller, M mineral, @ start");
-  console.log("       lowercase marker = object coordinate lands on a wall (transposed REST index)");
+  console.log("       lowercase marker = object sits on wall terrain");
   for (const line of renderMap(analysis, terrain)) console.log(`  ${line}`);
 };
 
@@ -838,7 +829,7 @@ if (args.json) {
         currentSnapshot,
         radius: args.radius,
         coordinateNote:
-          "Terrain is indexed y*50+x (engine). REST room-objects static-object tiles (source/controller/mineral) can read as wall under this index (transposition difference); objectAlignment reports both interpretations and paths end on walkable adjacent tiles.",
+          "Terrain is indexed y*50+x (engine). Natural objects (source/controller/mineral) may sit on wall tiles; objects keep their engine coordinates and paths end on an adjacent walkable tile.",
         rooms: analyses,
         comparison,
         paths: pathData
@@ -859,7 +850,7 @@ if (args.json) {
   const mode = args.current ? "current rooms" : `anchor ${anchorRoom}`;
   console.log(`Map analysis — ${args.shard}, ${mode}, radius ${args.radius} (${analyses.length} room(s))`);
   console.log(
-    "Coordinate note: terrain is indexed y*50+x (engine); REST room-objects static-object tiles can read as wall under this index (transposition difference), so paths end on walkable adjacent tiles.",
+    "Coordinate note: terrain is indexed y*50+x (engine); natural objects (source/controller/mineral) may sit on wall tiles, so paths end on an adjacent walkable tile.",
   );
   console.log("");
   printDetail(detail, detailCache.terrain);
