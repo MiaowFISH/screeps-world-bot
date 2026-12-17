@@ -1,18 +1,30 @@
 import { spawnSync } from "node:child_process";
-import { gunzipSync } from "node:zlib";
 
 import { CURRENT_MEMORY_VERSION } from "../src/memory.ts";
 import { isRecord } from "./guards.ts";
-import { apiBase, loadDestination, uploadCode, type ScreepsConfig } from "./push.ts";
+import { loadDestination, uploadCode, type ScreepsConfig } from "./push.ts";
+import { errorMessage, getGameTime, getMemory, getRoomObjects, requestJson, type MemoryLike, type RoomObject } from "./screeps-api.ts";
 
-const ALLOWED_ROLES = ["Harvester", "Builder", "Upgrader", "Carrier"];
+const ALLOWED_ROLES = ["Harvester", "Builder", "Upgrader", "Carrier", "Supplier", "Worker"];
 const ALLOWED_ROLE_SET = new Set(ALLOWED_ROLES);
+const BODY_PART_COST: Readonly<Record<string, number>> = {
+  tough: 10,
+  move: 50,
+  work: 100,
+  carry: 50,
+  attack: 80,
+  ranged_attack: 150,
+  heal: 250,
+  claim: 600,
+};
 
 interface Options {
   dest: string;
   ticks: number;
   pollMs: number;
-  room?: string;
+  rooms: string[];
+  minBodyCost: number;
+  minBodyParts: number;
   help: boolean;
 }
 
@@ -27,18 +39,33 @@ interface CreepCountSample {
   count: number;
 }
 
-interface RoomObject {
-  type?: string;
-  room?: string;
-  name?: string;
-  store?: { energy?: number };
-  spawning?: { name?: string; needTime?: number; remainingTime?: number } | null;
-}
-
 interface SpawnEnergySample {
+  room: string;
   time: number;
   energy: number | null;
   spawning: string | null;
+}
+
+interface RoomEnergySample {
+  room: string;
+  time: number;
+  energyAvailable: number | null;
+  energyCapacityAvailable: number | null;
+}
+
+interface CreepBodySample {
+  room: string;
+  name: string;
+  parts: number;
+  cost: number;
+}
+
+interface BootstrapHarvester {
+  name: string;
+  room?: string;
+  sourceId?: string;
+  logisticsJob?: string;
+  miningSpotSourceId?: string;
 }
 
 interface E2eReport {
@@ -46,6 +73,7 @@ interface E2eReport {
   destination: string;
   branch?: string;
   ticksRequested: number;
+  roomsRequested: string[];
   stage: string;
   error?: string;
   build?: { durationMs: number; output: string };
@@ -63,58 +91,63 @@ interface E2eReport {
     rooms: string[];
     invalidRoles: Array<{ name: string; role?: string }>;
     version?: number;
-    stats?: { time?: number; cpu?: { used?: number; limit?: number; bucket?: number }; creeps?: number; rooms?: Record<string, unknown> };
-    bootstrap?: {
-      room?: string;
-      harvesters: Array<{ name: string; room?: string; sourceId?: string }>;
+    stats?: {
+      time?: number;
+      cpu?: { used?: number; limit?: number; bucket?: number };
+      creeps?: number;
+      rooms?: Record<string, unknown>;
     };
+    bootstraps: Array<{ room: string; harvesters: BootstrapHarvester[] }>;
   };
   spawn?: {
     found: boolean;
     rooms: string[];
     details: Array<{ room?: string; name?: string; spawning: string | null }>;
-    energySamples?: SpawnEnergySample[];
+    energySamples: SpawnEnergySample[];
   };
+  roomEnergySamples: RoomEnergySample[];
+  bodies: CreepBodySample[];
   checks: Check[];
 }
 
-interface MemoryLike {
-  creeps?: Record<string, unknown>;
-  rooms?: Record<string, unknown>;
-  version?: unknown;
-  stats?: unknown;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function parseOptions(argv: string[]): Options {
-  const options: Options = { dest: "pserver", ticks: 30, pollMs: 500, help: false };
+  const options: Options = {
+    dest: "pserver",
+    ticks: 30,
+    pollMs: 500,
+    rooms: [],
+    minBodyCost: 800,
+    minBodyParts: 12,
+    help: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
+    const next = (): string => {
+      const value = argv[index + 1];
+      if (value === undefined || value.startsWith("--")) throw new Error(`${argument} requires a value`);
+      index += 1;
+      return value;
+    };
     if (argument === "--dest") {
-      const value = argv[index + 1];
-      if (!value) throw new Error("--dest requires a value");
-      options.dest = value;
-      index += 1;
+      options.dest = next();
     } else if (argument === "--room") {
-      const value = argv[index + 1];
-      if (!value) throw new Error("--room requires a value");
-      options.room = value;
-      index += 1;
+      options.rooms.push(next());
     } else if (argument === "--ticks") {
-      const value = argv[index + 1];
-      const ticks = Number(value);
-      if (!Number.isInteger(ticks) || ticks <= 0) throw new Error(`--ticks must be a positive integer, got: ${value}`);
-      options.ticks = ticks;
-      index += 1;
+      const value = Number(next());
+      if (!Number.isInteger(value) || value <= 0) throw new Error(`--ticks must be a positive integer`);
+      options.ticks = value;
     } else if (argument === "--poll-ms") {
-      const value = argv[index + 1];
-      const pollMs = Number(value);
-      if (!Number.isInteger(pollMs) || pollMs <= 0) throw new Error(`--poll-ms must be a positive integer, got: ${value}`);
-      options.pollMs = pollMs;
-      index += 1;
+      const value = Number(next());
+      if (!Number.isInteger(value) || value <= 0) throw new Error(`--poll-ms must be a positive integer`);
+      options.pollMs = value;
+    } else if (argument === "--min-body-cost") {
+      const value = Number(next());
+      if (!Number.isFinite(value) || value < 0) throw new Error(`--min-body-cost must be a non-negative number`);
+      options.minBodyCost = value;
+    } else if (argument === "--min-body-parts") {
+      const value = Number(next());
+      if (!Number.isInteger(value) || value < 0) throw new Error(`--min-body-parts must be a non-negative integer`);
+      options.minBodyParts = value;
     } else if (argument === "--help" || argument === "-h") {
       options.help = true;
     } else {
@@ -128,87 +161,18 @@ function printUsage(): void {
   console.log(`Usage: bun scripts/e2e.ts [options]
 
 Builds the bot, uploads it to a Screeps server, waits for Game.time to advance,
-then asserts the live Memory state.
+then asserts the live Memory, room energy, spawn energy and creep body state.
 
 Options:
-  --dest <name>   Destination from screeps.json (default: pserver)
-  --ticks <n>     Ticks to wait for (default: 30)
-  --poll-ms <n>   Poll interval in milliseconds (default: 500)
-  --room <name>   Assert bootstrap state for this room (Memory.version/stats, harvester, spawn energy)
-  --help, -h      Show this help`);
-}
+  --dest <name>            Destination from screeps.json (default: pserver)
+  --ticks <n>              Ticks to wait for (default: 30)
+  --poll-ms <n>            Poll interval in milliseconds (default: 500)
+  --room <name>            Assert room state; repeatable
+  --min-body-cost <n>      Minimum observed creep body cost (default: 800)
+  --min-body-parts <n>     Minimum observed creep body part count (default: 12)
+  --help, -h               Show this help
 
-function requestHeaders(config: ScreepsConfig): Record<string, string> {
-  if (!config.token) throw new Error("Destination has no persistent token; sign-in is not supported by e2e");
-  return {
-    "X-Token": config.token,
-    ...(config.username ? { "X-Username": config.username } : {}),
-  };
-}
-
-async function requestJson(config: ScreepsConfig, path: string): Promise<unknown> {
-  const response = await fetch(`${apiBase(config)}${path}`, { headers: requestHeaders(config) });
-  const text = await response.text();
-  if (!response.ok) {
-    throw new Error(`GET ${path} failed: HTTP ${response.status}: ${text.slice(0, 500)}`);
-  }
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    throw new Error(`GET ${path} returned non-JSON: ${text.slice(0, 500)}`);
-  }
-}
-
-async function getGameTime(config: ScreepsConfig): Promise<number> {
-  const payload = await requestJson(config, "api/game/time");
-  if (!isRecord(payload) || payload.ok !== 1 || typeof payload.time !== "number") {
-    throw new Error(`Game time API returned an unexpected payload: ${JSON.stringify(payload).slice(0, 500)}`);
-  }
-  return payload.time;
-}
-
-async function getMemory(config: ScreepsConfig): Promise<MemoryLike> {
-  const payload = await requestJson(config, "api/user/memory");
-  if (!isRecord(payload) || payload.ok !== 1) {
-    throw new Error(`Memory API returned an unexpected payload: ${JSON.stringify(payload).slice(0, 500)}`);
-  }
-
-  let data = payload.data;
-  if (typeof data === "string") {
-    let text = data;
-    if (text.startsWith("gz:")) {
-      try {
-        text = gunzipSync(Buffer.from(text.slice(3), "base64")).toString("utf8");
-      } catch (error) {
-        throw new Error(`Failed to gunzip Memory data: ${errorMessage(error)}; raw prefix: ${data.slice(0, 80)}`);
-      }
-    }
-    try {
-      data = JSON.parse(text) as unknown;
-    } catch (error) {
-      throw new Error(`Memory data is not JSON: ${errorMessage(error)}; prefix: ${text.slice(0, 200)}`);
-    }
-  }
-
-  if (!isRecord(data)) {
-    throw new Error(`Memory payload is not an object: ${JSON.stringify(data).slice(0, 300)}`);
-  }
-  return data;
-}
-
-async function getRoomObjects(config: ScreepsConfig, room: string): Promise<RoomObject[]> {
-  const payload = await requestJson(config, `api/game/room-objects?room=${encodeURIComponent(room)}`);
-  if (!isRecord(payload) || !Array.isArray(payload.objects)) {
-    throw new Error(`Room objects API failed for ${room}: ${JSON.stringify(payload).slice(0, 500)}`);
-  }
-  return payload.objects as RoomObject[];
-}
-
-async function sampleSpawnEnergy(config: ScreepsConfig, room: string, time: number): Promise<SpawnEnergySample> {
-  const objects = await getRoomObjects(config, room);
-  const spawn = objects.find((object) => object.type === "spawn");
-  const energy = spawn && isRecord(spawn.store) && typeof spawn.store.energy === "number" ? spawn.store.energy : null;
-  return { time, energy, spawning: spawn?.spawning?.name ?? null };
+Never push to the public MMO from automation; verify on pserver first.`);
 }
 
 function getCreeps(memory: MemoryLike): Record<string, unknown> {
@@ -259,7 +223,7 @@ async function collectObservedRooms(config: ScreepsConfig, memory: MemoryLike): 
   const rooms = collectRooms(memory);
   if (rooms.length > 0) return rooms;
 
-  const payload = await requestJson(config, "api/user/world-start-room");
+  const payload = await requestJson<unknown>(config, "api/user/world-start-room");
   if (!isRecord(payload) || payload.ok !== 1 || !Array.isArray(payload.room)) {
     throw new Error(`world-start-room API returned an unexpected payload: ${JSON.stringify(payload).slice(0, 500)}`);
   }
@@ -295,6 +259,29 @@ function formatRoles(roles: Record<string, number>): string {
   return entries.length === 0 ? "none" : entries.map(([role, count]) => `${role}=${count}`).join(", ");
 }
 
+function recordCreepBodies(room: string, objects: RoomObject[], bodies: Map<string, CreepBodySample>): void {
+  for (const creep of objects) {
+    if (creep.type !== "creep" || !Array.isArray(creep.body)) continue;
+    const parts = creep.body.map((part) => part.type).filter((type): type is string => typeof type === "string");
+    const key = `${room}:${String(creep._id ?? creep.name ?? "?")}`;
+    bodies.set(key, {
+      room,
+      name: typeof creep.name === "string" ? creep.name : "?",
+      parts: parts.length,
+      cost: parts.reduce((total, part) => total + (BODY_PART_COST[part] ?? 0), 0),
+    });
+  }
+}
+
+function formatBodies(bodies: CreepBodySample[]): string {
+  return bodies
+    .slice()
+    .sort((left, right) => right.cost - left.cost || right.parts - left.parts)
+    .slice(0, 5)
+    .map((body) => `${body.name}(${body.parts}p/${body.cost})`)
+    .join(", ");
+}
+
 function printSummary(report: E2eReport): void {
   const verdict = report.ok ? "PASS" : "FAIL";
   console.log(`E2E ${verdict} dest=${report.destination}${report.branch ? ` branch=${report.branch}` : ""}`);
@@ -307,11 +294,16 @@ function printSummary(report: E2eReport): void {
   if (report.memory) {
     console.log(`  Memory.creeps: ${report.memory.creepCount} (${formatRoles(report.memory.roles)})`);
     if (report.memory.version !== undefined) console.log(`  Memory.version: ${report.memory.version}`);
-    if (report.memory.stats) console.log(`  Memory.stats: time=${String(report.memory.stats.time)} cpu.used=${String(report.memory.stats.cpu?.used)}`);
-    if (report.memory.bootstrap) {
-      console.log(`  Bootstrap ${report.memory.bootstrap.room ?? "?"}: ${JSON.stringify(report.memory.bootstrap.harvesters)}`);
+    if (report.memory.stats) {
+      console.log(`  Memory.stats: time=${String(report.memory.stats.time)} cpu.used=${String(report.memory.stats.cpu?.used)}`);
+    }
+    for (const bootstrap of report.memory.bootstraps) {
+      console.log(`  Bootstrap ${bootstrap.room}: ${JSON.stringify(bootstrap.harvesters)}`);
     }
     if (report.memory.rooms.length > 0) console.log(`  Rooms: ${report.memory.rooms.join(", ")}`);
+  }
+  if (report.bodies.length > 0) {
+    console.log(`  Creep bodies: max=${JSON.stringify(report.bodies.slice().sort((a, b) => b.cost - a.cost)[0])}`);
   }
   if (report.spawn) {
     if (report.spawn.found) {
@@ -319,8 +311,25 @@ function printSummary(report: E2eReport): void {
     } else {
       console.log("  Spawns: none found in observed rooms");
     }
-    if (report.spawn.energySamples && report.spawn.energySamples.length > 0) {
-      console.log(`  Spawn energy samples: ${JSON.stringify(report.spawn.energySamples)}`);
+    if (report.spawn.energySamples.length > 0) {
+      const rooms = [...new Set(report.spawn.energySamples.map((sample) => sample.room))];
+      for (const room of rooms) {
+        const samples = report.spawn.energySamples.filter((sample) => sample.room === room);
+        const values = samples.map((sample) => sample.energy).filter((energy): energy is number => typeof energy === "number");
+        console.log(
+          `  Spawn energy ${room}: min=${values.length > 0 ? Math.min(...values) : "none"} max=${values.length > 0 ? Math.max(...values) : "none"} samples=${samples.length} last=${JSON.stringify(samples[samples.length - 1])}`,
+        );
+      }
+    }
+  }
+  if (report.roomEnergySamples.length > 0) {
+    const rooms = [...new Set(report.roomEnergySamples.map((sample) => sample.room))];
+    for (const room of rooms) {
+      const samples = report.roomEnergySamples.filter((sample) => sample.room === room);
+      const available = samples.map((sample) => sample.energyAvailable).filter((value): value is number => typeof value === "number");
+      console.log(
+        `  Room energy ${room}: available min=${available.length > 0 ? Math.min(...available) : "none"} max=${available.length > 0 ? Math.max(...available) : "none"} samples=${samples.length} last=${JSON.stringify(samples[samples.length - 1])}`,
+      );
     }
   }
   if (report.error) console.log(`  Error: ${report.error}`);
@@ -346,8 +355,11 @@ async function main(): Promise<number> {
     ok: false,
     destination: options.dest,
     ticksRequested: options.ticks,
+    roomsRequested: options.rooms,
     stage: "load-config",
     checks: [],
+    roomEnergySamples: [],
+    bodies: [],
   };
 
   try {
@@ -371,9 +383,37 @@ async function main(): Promise<number> {
     const initialMemory = await getMemory(config);
     const samples: CreepCountSample[] = [{ time: startTime, count: countCreeps(initialMemory) }];
     const spawnEnergySamples: SpawnEnergySample[] = [];
-    if (options.room) spawnEnergySamples.push(await sampleSpawnEnergy(config, options.room, startTime));
-    const deadline = Date.now() + Math.max(60_000, options.ticks * 2000);
+    const roomEnergySamples: RoomEnergySample[] = [];
+    const bodyMap = new Map<string, CreepBodySample>();
 
+    const sampleRequestedRoom = async (room: string, time: number, memory: MemoryLike): Promise<void> => {
+      const { objects } = await getRoomObjects(config, room);
+      const spawn = objects.find((object) => object.type === "spawn");
+      const spawnEnergy = spawn && isRecord(spawn.store) && typeof spawn.store.energy === "number" ? spawn.store.energy : null;
+      spawnEnergySamples.push({
+        room,
+        time,
+        energy: spawnEnergy,
+        spawning: spawn?.spawning?.name ?? null,
+      });
+      recordCreepBodies(room, objects, bodyMap);
+
+      const stats = isRecord(memory.stats) ? memory.stats : undefined;
+      const statsRooms = stats && isRecord(stats.rooms) ? stats.rooms : undefined;
+      const roomStats = statsRooms && isRecord(statsRooms[room]) ? statsRooms[room] : undefined;
+      roomEnergySamples.push({
+        room,
+        time,
+        energyAvailable: roomStats && typeof roomStats.energyAvailable === "number" ? roomStats.energyAvailable : null,
+        energyCapacityAvailable: roomStats && typeof roomStats.energyCapacityAvailable === "number" ? roomStats.energyCapacityAvailable : null,
+      });
+    };
+
+    for (const room of options.rooms) {
+      await sampleRequestedRoom(room, startTime, initialMemory);
+    }
+
+    const deadline = Date.now() + Math.max(60_000, options.ticks * 2000);
     let endTime = startTime;
     let endMemory = initialMemory;
     while (endTime - startTime < options.ticks) {
@@ -384,10 +424,14 @@ async function main(): Promise<number> {
       endTime = await getGameTime(config);
       endMemory = await getMemory(config);
       samples.push({ time: endTime, count: countCreeps(endMemory) });
-      if (options.room) spawnEnergySamples.push(await sampleSpawnEnergy(config, options.room, endTime));
+      for (const room of options.rooms) {
+        await sampleRequestedRoom(room, endTime, endMemory);
+      }
     }
 
     report.game = { startTime, endTime, elapsedTicks: endTime - startTime, samples };
+    report.roomEnergySamples = roomEnergySamples;
+    report.spawn = { found: false, rooms: [], details: [], energySamples: spawnEnergySamples };
 
     report.stage = "assert-time";
     report.checks.push({
@@ -419,17 +463,22 @@ async function main(): Promise<number> {
         }
       : undefined;
 
-    const targetHarvesters: Array<{ name: string; room?: string; sourceId?: string }> = [];
-    if (options.room) {
+    const bootstraps: Array<{ room: string; harvesters: BootstrapHarvester[] }> = [];
+    for (const room of options.rooms) {
+      const harvesters: BootstrapHarvester[] = [];
       for (const [name, value] of Object.entries(getCreeps(endMemory))) {
         if (!isRecord(value) || value.role !== "Harvester") continue;
-        if (!name.includes(options.room)) continue;
-        targetHarvesters.push({
+        if (!name.includes(room)) continue;
+        const miningSpot = isRecord(value.miningSpot) ? value.miningSpot : undefined;
+        harvesters.push({
           name,
           room: typeof value.room === "string" ? value.room : undefined,
           sourceId: typeof value.sourceId === "string" ? value.sourceId : undefined,
+          logisticsJob: typeof value.logisticsJob === "string" ? value.logisticsJob : undefined,
+          miningSpotSourceId: miningSpot && typeof miningSpot.sourceId === "string" ? miningSpot.sourceId : undefined,
         });
       }
+      bootstraps.push({ room, harvesters });
     }
 
     report.memory = {
@@ -439,7 +488,7 @@ async function main(): Promise<number> {
       invalidRoles,
       version: memoryVersion,
       stats: statsSummary,
-      bootstrap: options.room ? { room: options.room, harvesters: targetHarvesters } : undefined,
+      bootstraps,
     };
     report.checks.push({
       name: "creeps-non-empty",
@@ -459,20 +508,22 @@ async function main(): Promise<number> {
         !!statsSummary.cpu &&
         typeof statsSummary.cpu.used === "number" &&
         !!statsSummary.rooms &&
-        (!options.room || options.room in statsSummary.rooms),
+        options.rooms.every((room) => room in (statsSummary.rooms ?? {})),
       detail: statsSummary
         ? `time=${String(statsSummary.time)} cpu.used=${String(statsSummary.cpu?.used)} rooms=${Object.keys(statsSummary.rooms ?? {}).join(",") || "none"}`
         : "Memory.stats missing",
     });
-    if (options.room) {
-      const validHarvesters = targetHarvesters.filter((harvester) => harvester.name.includes(options.room!) && harvester.sourceId);
+    for (const bootstrap of bootstraps) {
+      const assigned = bootstrap.harvesters.filter(
+        (harvester) => harvester.sourceId || harvester.logisticsJob?.startsWith("mine-") || harvester.miningSpotSourceId,
+      );
       report.checks.push({
-        name: "harvester-bootstrap",
-        ok: validHarvesters.length > 0,
+        name: `harvester-bootstrap:${bootstrap.room}`,
+        ok: assigned.length > 0,
         detail:
-          targetHarvesters.length === 0
-            ? `no Harvester for ${options.room}`
-            : `${validHarvesters.length}/${targetHarvesters.length} with sourceId: ${JSON.stringify(targetHarvesters)}`,
+          bootstrap.harvesters.length === 0
+            ? `no Harvester for ${bootstrap.room}`
+            : `${assigned.length}/${bootstrap.harvesters.length} assigned: ${JSON.stringify(bootstrap.harvesters)}`,
       });
     }
 
@@ -487,49 +538,103 @@ async function main(): Promise<number> {
     });
 
     report.stage = "assert-spawn";
-    if (options.room && !rooms.includes(options.room)) rooms.push(options.room);
+    const observed = new Set(rooms);
+    if (options.rooms.length > 0 && !options.rooms.every((room) => observed.has(room))) {
+      for (const room of options.rooms) observed.add(room);
+    }
+    const spawnRooms = [...observed].sort();
     const spawnDetails: Array<{ room?: string; name?: string; spawning: string | null }> = [];
-    for (const room of rooms) {
-      const objects = await getRoomObjects(config, room);
+    for (const room of spawnRooms) {
+      const { objects } = await getRoomObjects(config, room);
+      recordCreepBodies(room, objects, bodyMap);
       for (const object of objects) {
         if (object.type !== "spawn") continue;
         const spawning = object.spawning ? `${object.spawning.name ?? "?"} (${object.spawning.remainingTime ?? "?"}/${object.spawning.needTime ?? "?"})` : null;
         spawnDetails.push({ room: object.room ?? room, name: object.name, spawning });
       }
     }
-    report.spawn = { found: spawnDetails.length > 0, rooms, details: spawnDetails, energySamples: spawnEnergySamples };
+    report.spawn = {
+      found: spawnDetails.length > 0,
+      rooms: spawnRooms,
+      details: spawnDetails,
+      energySamples: spawnEnergySamples,
+    };
+    report.bodies = [...bodyMap.values()];
 
-    if (options.room) {
-      const energyValues = spawnEnergySamples.map((sample) => sample.energy).filter((energy): energy is number => typeof energy === "number");
+    for (const room of options.rooms) {
+      const samplesForRoom = spawnEnergySamples.filter((sample) => sample.room === room);
+      const energyValues = samplesForRoom.map((sample) => sample.energy).filter((energy): energy is number => typeof energy === "number");
       const maximumEnergy = energyValues.length > 0 ? Math.max(...energyValues) : 0;
-      const firstZeroIndex = spawnEnergySamples.findIndex((sample) => sample.energy === 0);
-      const recoveredAfterZero =
-        firstZeroIndex === -1 || spawnEnergySamples.slice(firstZeroIndex + 1).some((sample) => typeof sample.energy === "number" && sample.energy > 0);
+      const firstZeroIndex = samplesForRoom.findIndex((sample) => sample.energy === 0);
+      const recoveredIndex =
+        firstZeroIndex === -1
+          ? -1
+          : samplesForRoom.findIndex((sample, index) => index > firstZeroIndex && typeof sample.energy === "number" && sample.energy > 0);
+      const zeroSamples = samplesForRoom.filter((sample) => sample.energy === 0);
+      const spawningAtZero = zeroSamples.length > 0 && zeroSamples.every((sample) => sample.spawning !== null);
+      const lastSample = samplesForRoom[samplesForRoom.length - 1];
+      const stillSpawningAtEnd = !!lastSample && lastSample.spawning !== null;
+      const recoversOrSpawning = recoveredIndex !== -1 || (spawningAtZero && stillSpawningAtEnd);
       report.checks.push({
-        name: "spawn-energy-positive",
+        name: `spawn-energy-positive:${room}`,
         ok: energyValues.length > 0 && maximumEnergy > 0,
-        detail: `min=${energyValues.length > 0 ? Math.min(...energyValues) : "none"} max=${maximumEnergy} samples=${JSON.stringify(spawnEnergySamples)}`,
+        detail: `min=${energyValues.length > 0 ? Math.min(...energyValues) : "none"} max=${maximumEnergy} samples=${samplesForRoom.length}`,
       });
       report.checks.push({
-        name: "spawn-energy-recovers",
-        ok: recoveredAfterZero,
+        name: `spawn-energy-recovers:${room}`,
+        ok: recoversOrSpawning,
         detail:
           firstZeroIndex === -1
             ? "no zero sample observed"
-            : `zero at Game.time ${spawnEnergySamples[firstZeroIndex].time}, recovered later: ${recoveredAfterZero}`,
+            : recoveredIndex !== -1
+              ? `zero at Game.time ${samplesForRoom[firstZeroIndex].time}, recovered at Game.time ${samplesForRoom[recoveredIndex].time}`
+              : spawningAtZero && stillSpawningAtEnd
+                ? `zero during active spawn ${lastSample.spawning}, still spawning at window end`
+                : `zero at Game.time ${samplesForRoom[firstZeroIndex].time}, not recovered and no active spawn at window end`,
+      });
+
+      const roomSamples = roomEnergySamples.filter((sample) => sample.room === room);
+      const availableValues = roomSamples.map((sample) => sample.energyAvailable).filter((value): value is number => typeof value === "number");
+      const capacityValues = roomSamples.map((sample) => sample.energyCapacityAvailable).filter((value): value is number => typeof value === "number");
+      const firstRoomZeroIndex = roomSamples.findIndex((sample) => sample.energyAvailable === 0);
+      const roomRecoveredAfterZero =
+        firstRoomZeroIndex === -1 ||
+        roomSamples.slice(firstRoomZeroIndex + 1).some((sample) => typeof sample.energyAvailable === "number" && sample.energyAvailable > 0);
+      report.checks.push({
+        name: `room-energy-positive:${room}`,
+        ok: capacityValues.some((value) => value > 0) && availableValues.some((value) => value > 0),
+        detail: `available min=${availableValues.length > 0 ? Math.min(...availableValues) : "none"} max=${availableValues.length > 0 ? Math.max(...availableValues) : "none"} capacity=${capacityValues.length > 0 ? Math.max(...capacityValues) : "none"} samples=${roomSamples.length}`,
+      });
+      report.checks.push({
+        name: `room-energy-recovers:${room}`,
+        ok: roomRecoveredAfterZero,
+        detail:
+          firstRoomZeroIndex === -1
+            ? "no zero sample observed"
+            : `zero at Game.time ${roomSamples[firstRoomZeroIndex].time}, recovered later: ${roomRecoveredAfterZero}`,
       });
     }
 
+    const sortedBodies = report.bodies.slice().sort((left, right) => right.cost - left.cost || right.parts - left.parts);
+    const largeBody = sortedBodies.find((body) => body.cost >= options.minBodyCost && body.parts >= options.minBodyParts);
+    report.checks.push({
+      name: "creep-large-body",
+      ok: !!largeBody,
+      detail: `observed=${report.bodies.length} threshold=${options.minBodyCost} energy/${options.minBodyParts} parts largest=[${formatBodies(report.bodies)}]`,
+    });
+
     if (report.spawn.found) {
       const baseline = samples[0].count;
-      const firstDrop = samples.find((sample) => sample.count < baseline);
-      report.checks.push({
-        name: "creeps-non-decreasing",
-        ok: !firstDrop,
-        detail: firstDrop
-          ? `dropped from ${baseline} to ${firstDrop.count} at Game.time ${firstDrop.time} (samples: ${JSON.stringify(samples)})`
-          : `stayed >= ${baseline} across ${samples.length} sample(s)`,
-      });
+      const firstDropIndex = samples.findIndex((sample) => sample.count < baseline);
+      let ok = true;
+      let detail = `stayed >= ${baseline} across ${samples.length} sample(s)`;
+      if (firstDropIndex !== -1) {
+        const minCount = Math.min(...samples.map((sample) => sample.count));
+        const recovered = samples.slice(firstDropIndex + 1).some((sample) => sample.count >= baseline);
+        ok = minCount >= baseline - 1 && recovered;
+        detail = `dipped to ${minCount} at Game.time ${samples[firstDropIndex].time} (baseline ${baseline}), recovered=${recovered}, samples=${JSON.stringify(samples)}`;
+      }
+      report.checks.push({ name: "creeps-non-decreasing", ok, detail });
     }
 
     report.ok = report.checks.every((check) => check.ok);

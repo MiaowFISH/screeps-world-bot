@@ -43,11 +43,15 @@ bun run build
 # 私有开发服
 bun run push-pserver
 
-# 公开世界
+# 发布前在私服用公开服状态验证（覆盖私服 staging 房间并保留 Memory）
+bun run stage:sync -- --ticks 60
+bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
+
+# 确认无误后由用户手动推送公开世界
 bun run push-default
 ```
 
-每次上传会覆盖目标分支的 `main` 模块。公开世界的代码在下一个 tick 生效，回滚方式是重新上传上一份 `dist/main.cjs`。
+每次上传会覆盖目标分支的 `main` 模块。公开世界的代码在下一个 tick 生效，回滚方式是重新上传上一份 `dist/main.cjs`。`stage:sync` 会把私服旧世界备份为 `db.json.bak-pre-stage-<timestamp>`，并说明如何用备份恢复。
 
 ## 看运行状态
 
@@ -136,19 +140,22 @@ ssh root@100.98.76.83
 cd /root/screeps-world-server
 ```
 
-服务器使用 Node 24 LTS：
+服务器使用 Node 26 LTS：
 
 ```bash
 export NVM_DIR=/root/.nvm
 . "$NVM_DIR/nvm.sh"
-nvm use   # 读取 .nvmrc: lts/krypton
+nvm use   # 读取 .nvmrc: 26（当前 v26.13.1）
 ```
 
-启动 / 重启：
+启动 / 重启（找父进程组后整组结束，再重新启动）：
 
 ```bash
-pkill -f "node_modules/.bin/screeps start"
-setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &
+pid=$(pgrep -f "^node node_modules/.bin/screeps start$" | head -1)
+if [ -n "$pid" ]; then pgid=$(ps -o pgid= -p "$pid" | tr -d ' '); kill -TERM -- -"$pgid"; sleep 2; kill -KILL -- -"$pgid" 2>/dev/null || true; fi
+cd /root/screeps-world-server
+export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use >/dev/null
+(setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &)
 ```
 
 调整 tick 速度：
@@ -181,7 +188,7 @@ token 失效。私有服原生 token 只有 60 秒；确认使用的是 `auth.cr
 
 **服务器重启后 bot 不跑**
 
-先看 `/root/screeps-world-server/start.log` 和 `logs/backend.log`。常见原因是 Node 版本不是 `lts/krypton`，或 `isolated-vm` 没有编译。
+先看 `/root/screeps-world-server/start.log` 和 `logs/backend.log`。常见原因是 Node 版本不是 26，或 Node 26 下 `isolated-vm`/`nan` 覆盖未生效、`@screeps/driver` 原生模块未重建。
 
 **npm install 很慢但没报错**
 
@@ -189,9 +196,11 @@ npm 11 会跳过 install scripts。运行：
 
 ```bash
 npm install-scripts ls
-npm install-scripts approve isolated-vm @screeps/driver screeps
-npm rebuild isolated-vm
+npm install-scripts approve --allow-scripts-pin isolated-vm@7.0.3 screeps@4.3.4
+npm rebuild isolated-vm @screeps/driver screeps
 ```
+
+Node 26 需要 `isolated-vm@7.0.3` 与 `nan@2.30.0`（package.json `overrides`）。
 
 **spawn 一直不出 creep**
 

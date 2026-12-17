@@ -27,11 +27,20 @@ bun run build
 ## 上传
 
 ```bash
-bun run push-default
 bun run push-pserver
+bun run push-default   # 确认 staging 通过后由用户手动执行
 ```
 
 上传脚本读取 `screeps.json` 中对应目的地的配置，将 `dist/main.cjs` 推送到指定分支。
+
+## 公开服发布前验证（staging）
+
+```bash
+bun run stage:sync -- --ticks 60
+bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
+```
+
+`stage:sync` 拉取公开服 owned rooms 的地形、房间对象与 Memory 覆盖私有服对应房间，保留状态与绝对 tick，部署当前构建并用私有服 100ms tick 观察；`e2e` 断言时间推进、Memory、角色、spawn/房间能量、800 能量/12 部件身体与 creep 数量稳定。确认后由用户手动执行 `bun run push-default`。
 
 ## 检查
 
@@ -61,7 +70,7 @@ bun run map:analyze --room W22N19 --radius 1 --compare
 - 默认 5 请求/秒，429/5xx 指数退避，单次请求最多重试 3 次。
 - `--all` 仅用于离线全量快照，**不推荐日常使用**：shard3 为 122×122 = 14,884 房，每房 2 个请求，受官方 `room-terrain` 360 次/小时限制，约 41 小时 / 40 MiB；不带 `--yes` 只打印计划。
 
-地形索引是 `y*50+x`（engine 口径）。REST `room-objects` 在静态对象（source/controller/mineral）上与 terrain 存在转置差异：这些对象格在 `y*50+x` 下可能读成墙，因此路径终点取对象的可行走 8 邻域，而不是对象格本身；分析输出会同时给出两种索引下的地形类型并在头部标注。
+地形索引是 `y*50+x`（engine 口径）。`room-objects` 使用同一坐标网格；自然对象（source/controller/mineral）可能生成在墙格上，因此路径终点取对象相邻的可行走格，而不是对象格本身。
 
 `--paths` 的 PathFinder cost 仅为路径代价（plain 1 / swamp 5 / wall 不可走），**不等于 creep 速度**。真实疲劳是每次移动 plain 2 / swamp 10 / road 1，每个 MOVE 部件抵消 2 点；铺路建议按“疲劳节省”排序（沼泽 9/格、plain 1/格），并标注长直线段与 source/controller 的采集/升级站位格。
 
@@ -88,7 +97,8 @@ bun run typecheck:test
 
 - [AGENTS.md](AGENTS.md)：进入项目先读的约定、命令与环境陷阱
 - [ARCHITECTURE.md](ARCHITECTURE.md)：运行时模型、数据流、模块边界、私有服拓扑
-- [DEVELOPMENT.md](DEVELOPMENT.md)：开发命令、私有服运维、回归与发布清单
+- [DEVELOPMENT.md](DEVELOPMENT.md)：开发命令、私有服运维、staging 流程、回归与发布清单
+- [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)：公开服与私有服引擎差异、同脚本一致性与地图导入结论
 - [TODO.md](TODO.md)：当前进度与下一步
 - [USER-GUIDE.md](USER-GUIDE.md)：面向使用者的部署与排障说明
 - [docs/official](docs/official)：Screeps 官方文档源码，本地 API 与机制参考

@@ -2,12 +2,12 @@
 
 ## 环境
 
-- 本地：Bun，Node 24 LTS
-- 私有服：Node 24 LTS（`lts/krypton`），Screeps `4.3.3`
-- 公开世界：由 `screeps.com` 托管
+- 本地：Bun（脚本用 Bun 运行）
+- 私有服：Node.js 26 LTS（当前 v26.13.1，`.nvmrc` = `26`），Screeps `4.3.4`（engine 4.3.4 / common 2.16.0 / backend 3.3.3 / driver 5.3.0）
+- 公开世界：由 `screeps.com` 托管；官方已更新至 Node.js v26，服务端引擎新于 standalone 4.3.4（详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)）
 - 未特别指定环境时，房间数据和线上行为默认按公开世界 MMO 处理；私有服只用于明确指定的 staging 与回归。
 
-服务器 `.nvmrc` 必须是 `lts/krypton`。`lts/*` 会漂移到 Node 26，screeps 的 `isolated-vm` 原生模块不可用。
+Node 26 下 `screeps` 自带的旧版原生依赖无法编译：私有服用 `overrides` 固定 `isolated-vm@7.0.3` 与 `nan@2.30.0`，并重建 `@screeps/driver`。旧 `.nvmrc` 的 `lts/krypton` 限制已移除。
 
 ## 命令
 
@@ -17,12 +17,47 @@ bun run build
 bun run test
 bun run lint
 bun run format:check
+bun run stage:sync
+bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
 bun run push-pserver
-bun run push-default
-bun run e2e
+bun run push-default   # 仅用户确认后手动执行
 ```
 
 `bun run build` 先由 `yakumo-tsc` 做类型检查，再由 `yakumo-esbuild` 打包。产物是 `dist/main.cjs`。
+
+## 发布前 staging 流程（公开服）
+
+推送公开服之前，先在私有服用公开服的真实房间状态与 Memory 验证同一份构建：
+
+1. 本地检查：`bun run test`、`bun run build`、`bun run lint`、`bun run format:check`。
+2. 同步并快速验证：
+
+```bash
+bun run stage:sync -- --ticks 60
+```
+
+`scripts/stage-sync.ts` 会：
+
+- 构建当前代码；
+- 从公开服拉取 owned rooms（默认全部，可用 `--room` 指定）的 `/api/game/time`、`room-terrain?encoded=1`、`room-objects`、`user/memory`，保存到 `.cache/staging/`；
+- 停私服、备份 `db.json` 为 `db.json.bak-pre-stage-<timestamp>`，用 `scripts/pserver-apply.cjs`（LokiJS）覆盖私服 staging：清掉旧对象，写入公开服对象（保留 `_id`/状态，owner 映射到 `pserver.username`）、地形、Memory、`gameTime` 对齐快照 tick，重建 `terrainData` 并把同步房间写入 `activeRooms`，把本地 `dist/main.cjs` 写入 `activeWorld` 代码记录；
+- 用 Node 26 重启私服并等待 `--ticks` 个 100ms 快速 tick，输出 `Game.time`、Memory 版本/角色/CPU/房间状态摘要，并校验 `$activeWorld` 与本地构建一致。
+
+3. 断言 E2E：
+
+```bash
+bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
+```
+
+E2E 会重新 build 并上传 `$activeWorld`，轮询 60 tick 并检查：时间推进、`Memory.version`、`Memory.stats`、每房 Harvester 岗位、角色合法、spawn 能量正且归零后恢复、房间能量正且归零后恢复、至少一只 creep 达到 800 能量 / 12 部件身体、creep 总数稳定（允许死亡→补孵的 1 只短暂下降且之后恢复）。详见 [e2e 验收](#e2e-验收)。4. 观察日志确认无异常：
+
+```bash
+ssh root@100.98.76.83 'tail -n 100 /root/screeps-world-server/logs/engine_main.log; tail -n 60 /root/screeps-world-server/logs/engine_processor1.log'
+```
+
+`logs/backend.log` 里 GET `/api/game/time` 的 `ERR_HTTP_HEADERS_SENT` 是已知重复路由噪音，不代表 loop 异常。5. 根据观察调整代码。只改代码时直接重跑 `bun run e2e --dest pserver ...` 即可在同一个 staging 快照上迭代；需要刷新公开服状态时再跑 `bun run stage:sync`。6. 确认无误后，**由用户手动执行** `bun run push:default` 推送公开服。自动化不得调用 `push:default`，也不得把 `e2e --dest default` 当作发布步骤。7. 恢复私服旧世界：按 `stage:sync` 输出的 `backupFile` 执行 `cp <backupFile> /root/screeps-world-server/db.json`，再重启私服。
+
+限制：公开服新引擎的 `terminalNode` 在私有服 4.3.4 中只作为惰性对象保存，不模拟终端网络；市场、power、shard、nuke 等 MMO 独有能力无法在私有服验证。详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
 
 ## 私有服运维
 
@@ -38,15 +73,38 @@ cd /root/screeps-world-server
 ```bash
 export NVM_DIR=/root/.nvm
 . "$NVM_DIR/nvm.sh"
-nvm use   # .nvmrc -> lts/krypton
-node -v   # v24.x
+nvm use   # 读取 .nvmrc: 26
+node -v   # v26.x（当前 v26.13.1）
 ```
+
+### Node 26 升级要点
+
+- `.nvmrc` 写 `26`，不再固定 `lts/krypton`。
+- `package.json` 依赖 `screeps@4.3.4`，并用 `overrides` 固定 `isolated-vm@7.0.3`、`nan@2.30.0`（Node 26 下旧 6.x / 2.25.0 无法编译）。
+- 安装与原生模块：
+
+```bash
+npm pkg set dependencies.screeps="^4.3.4"
+npm pkg set overrides.isolated-vm="7.0.3"
+npm pkg set overrides.nan="2.30.0"
+npm install-scripts approve --allow-scripts-pin screeps@4.3.4 isolated-vm@7.0.3
+npm install
+npm rebuild screeps isolated-vm @screeps/driver
+node -e "require('isolated-vm'); require('@screeps/driver'); console.log('ok')"
+```
+
+- Steam 网络不可达时 backend 会卡在 `Connecting to Steam Web API`，不监听 21025；`mods/no-steam-api.cjs`（仓库 `scripts/pserver-mods/no-steam-api.cjs`）让 Steam 初始化立即返回，token/password 鉴权仍由 `screepsmod-auth` 提供。需要 Steam 登录时移除该 mod。
 
 ### 启动与重启
 
+先找到父进程组并整组结束（Node 26 进程 `comm` 为 `node-MainThread`；不要用 `pkill node`）：
+
 ```bash
-pkill -f "node_modules/.bin/screeps start"
-setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &
+pid=$(pgrep -f "^node node_modules/.bin/screeps start$" | head -1)
+if [ -n "$pid" ]; then pgid=$(ps -o pgid= -p "$pid" | tr -d ' '); kill -TERM -- -"$pgid"; sleep 2; kill -KILL -- -"$pgid" 2>/dev/null || true; fi
+cd /root/screeps-world-server
+export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use >/dev/null
+(setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &)
 ```
 
 日志：
@@ -62,14 +120,14 @@ tail -f logs/engine_main.log
 
 ```json
 {
-  "mods": ["node_modules/screepsmod-auth", "node_modules/screepsmod-admin-utils"],
+  "mods": ["node_modules/screepsmod-auth", "node_modules/screepsmod-admin-utils", "mods/no-steam-api.cjs"],
   "bots": {
     "simplebot": "node_modules/@screeps/simplebot/src"
   }
 }
 ```
 
-只写包名会被 `path.resolve` 解析成项目根下的错误路径。
+只写包名会被 `path.resolve` 解析成项目根下的错误路径。`mods/no-steam-api.cjs` 从 `scripts/pserver-mods/no-steam-api.cjs` 复制到私服 `mods/` 目录；它只跳过 Steam Web API 方法拉取，不影响 `screepsmod-auth` 的 token/password 鉴权。
 
 ### 持久 API token
 
@@ -96,7 +154,7 @@ system.setTickDuration(1000); // 恢复默认
 
 ### CPU 限制
 
-staging 把 `MichaelBot` 调到接近新号：
+`stage:sync` 会把目标用户 CPU 设为快照账号的 CPU（当前 20）；也可手动设置：
 
 ```js
 storage.db.users.update({ username: "MichaelBot" }, { $set: { cpu: 20 } });
@@ -108,19 +166,19 @@ CLI 的集合方法返回 Promise，读回要用 `.then(print)`：
 storage.db.users.findOne({ username: "MichaelBot" }).then(print);
 ```
 
-输出中应有 `cpu: 20`。2026-12-01 已实测设为 20 并读回。验证完再调回 100。CPU 限制只在私有服模拟，不能替代 MMO 的真实 GCL 规则。
+输出中应有 `cpu: 20`。CPU 限制只在私有服模拟，不能替代 MMO 的真实 GCL 规则。
 
 ### staging 备份
 
-改 staging 参数前先备份数据库，不做世界重置：
+`bun run stage:sync` 停服后自动备份为 `db.json.bak-pre-stage-<timestamp>` 并打印 `backupFile`；恢复时 `cp <backupFile> db.json` 后重启。手工改 staging 参数前另行备份：
 
 ```bash
 ssh root@100.98.76.83
 cd /root/screeps-world-server
-cp db.json db.json.bak-2026-12-01
+cp db.json db.json.bak-$(date +%Y%m%d-%H%M%S)
 ```
 
-同名存在时加序号（`db.json.bak-2026-12-01.1` 等）。2026-12-01 实测备份：`/root/screeps-world-server/db.json.bak-2026-12-01`，1,280,807 字节，sha256 与源 `db.json` 一致。
+同名存在时加序号；备份前先确认没有旧私服进程仍在写库。
 
 ### staging 状态注入
 
@@ -354,16 +412,16 @@ storage.db.users.findOne({ username: "MichaelBot" }).then(print);
 
 ### 依赖安装
 
-npm 11 默认不执行 install scripts，容易造成“安装成功但原生模块缺失”：
+npm 11 默认不执行 install scripts，容易造成“安装成功但原生模块缺失”。Node 26 下还必须满足 `isolated-vm >= 7`、`nan >= 2.27`：
 
 ```bash
 npm install-scripts ls
-npm install-scripts approve isolated-vm @screeps/driver screeps
-npm rebuild isolated-vm
-node -e "require('isolated-vm')"
+npm install-scripts approve --allow-scripts-pin screeps@4.3.4 isolated-vm@7.0.3
+npm rebuild screeps isolated-vm @screeps/driver
+node -e "require('isolated-vm'); require('@screeps/driver')"
 ```
 
-先诊断再重试，不要反复 `npm install` 空转。
+`package.json` 的 `overrides` 必须包含 `isolated-vm: "7.0.3"` 与 `nan: "2.30.0"`；缺少任一会导致 `isolated-vm` 或 `@screeps/driver/native` 编译失败。先诊断再重试，不要反复 `npm install` 空转。
 
 ## 回归清单
 
@@ -371,17 +429,13 @@ node -e "require('isolated-vm')"
 
 1. `bun run test`
 2. `bun run build`
-3. `bun run push-pserver`
-4. 等 20 到 60 tick，拉 Memory：
+3. `bun run stage:sync -- --ticks 60`（拉公开服 owned rooms 状态与 Memory 覆盖私服，部署当前构建并观察快速 tick）
+4. `bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57`（断言 Memory/角色/能量/身体/creep 稳定）
+5. 检查 `logs/engine_main.log`、`logs/engine_processor*.log`、`logs/engine_runner*.log` 无异常；`logs/backend.log` 的 `/api/game/time` `ERR_HTTP_HEADERS_SENT` 是已知重复路由噪音
+6. 检查：spawn 是否继续出 creep、CPU 是否在限定内、角色数量是否合理、Memory.stats 是否更新
+7. 确认无误后要求用户手动执行 `bun run push:default`；自动化不得推送公开服
 
-```bash
-curl -H "X-Token: <token>" http://100.98.76.83:21025/api/user/memory
-```
-
-5. 检查：spawn 是否继续出 creep、energy 是否归零、角色数量是否合理、loop 是否抛错
-6. 检查 CPU：私有服把用户 CPU 设成 20 模拟新号，看是否超限
-
-跨 tick/战斗/扩张行为，先在私有服构造 scenario，再推 MMO。
+跨 tick/战斗/扩张行为，先在私服 staging 或 scenario 构造验证，再推 MMO。
 
 道路移动回归用私有服现有的 Screeps 引擎在独立进程结算。场景覆盖对向换位、堵塞解除后回到 road、装货位预留和占位格的地形成本。运行器使用内存中的房间数据，按 tick 打印两只 creep 的坐标。
 
@@ -398,7 +452,7 @@ ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nv
 
 西房由本地 Spawn 补齐采矿、运输、建造与升级岗位。两座矿各配一名 `5W1C1M` Harvester（600 能量），换班提前量为 110 tick，现任矿工工作到自然到期。矿驳往返两座矿箱与中央箱 `(25,19)`，先用现役车，常规补员时 900 容量用 `12C6M`，到 1,050 容量用 `14C7M`。没有现役车且中央断供时，按可用能量先补矿驳，有矿可运时不孵化应急采集员。首次运行会清掉旧调度状态，已在西房工作区的增援按本地岗位接手，其余旧跨房班组返母房交还余货并自然退役。西房可用 `Memory.rooms.E27S57.manualLayout = true` 暂停放置新工地。
 
-从私有服安装目录用 Node 24 运行隔离回放。`test/scenarios/logistics.cjs` 接收构建产物、`live-rcl5`、主房快照和房间蓝图。快照包含 `time`、`terrain`、`objects`、`memory` 和 `roomMemory`。`test/scenarios/west-economy.cjs` 接收构建产物、主房与西房地形 JSON 及主房快照，验证矿工换班、矿驳供能、施工和旧班组自然退役。末尾加 `handoff` 验证断供时复用现役 Carrier，加 `emergency-haul` 验证没有可借调车辆时从现有预算补矿驳。
+从私有服安装目录用 Node 26 运行隔离回放。`test/scenarios/logistics.cjs` 接收构建产物、`live-rcl5`、主房快照和房间蓝图。快照包含 `time`、`terrain`、`objects`、`memory` 和 `roomMemory`。`test/scenarios/west-economy.cjs` 接收构建产物、主房与西房地形 JSON 及主房快照，验证矿工换班、矿驳供能、施工和旧班组自然退役。末尾加 `handoff` 验证断供时复用现役 Carrier，加 `emergency-haul` 验证没有可借调车辆时从现有预算补矿驳。
 
 ## 私有服链路体检
 
@@ -407,11 +461,11 @@ ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nv
 ```bash
 bun run test
 bun run build
-bun run push-pserver
-bun run e2e
+bun run stage:sync -- --ticks 60
+bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
 ```
 
-`bun run e2e` 会重新 build 并上传，然后等到 `Game.time` 前进 30 tick，再拉取 Memory 断言。它同时检查私有服链路和运行时状态，优先用它代替手工 curl。
+`stage:sync` 拉取公开服状态、备份 db、覆盖 staging、部署当前构建并观察快速 tick；`e2e` 会重新 build 并上传，然后等到 `Game.time` 前进指定 tick 再拉取 Memory 与房间对象断言。二者输出 JSON 摘要，优先用它们代替手工 curl。
 
 需要手工排查时：
 
@@ -439,24 +493,28 @@ curl -s -H "X-Token: $TOKEN" -H "X-Username: MichaelBot" \
 
 ## e2e 验收
 
-`bun run e2e` 的流程固定为：build → 上传 `$activeWorld` → 轮询 `Game.time` 直到前进 `--ticks`（默认 30）→ 拉取 Memory → 断言。
+`bun run e2e` 的流程固定为：build → 上传 `$activeWorld` → 轮询 `Game.time` 直到前进 `--ticks`（默认 30）→ 收集请求房间的 spawn/creep 对象与 Memory → 断言。
 
 ```bash
-bun run e2e                      # pserver，30 tick
-bun run e2e --ticks 100          # 观察更长窗口
-bun run e2e --ticks 200 --room W10N11  # 新房间自举：额外断言 version/stats/harvester/spawn 能量
-bun run e2e --dest default       # 结构上支持，本轮不要向 MMO 上传
+bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
+bun run e2e --ticks 100                                  # 不带 --room 时检查全部观察到房间
+bun run e2e --ticks 60 --room E28S57 --min-body-cost 800 --min-body-parts 12
 ```
+
+不要用 `e2e --dest default` 做发布；公开服由用户确认后手动 `push:default`。
 
 断言：
 
 - 上传成功（写入 `screeps.json` 对应目的地的 branch）
 - `Game.time` 前进至少 `--ticks`
-- `Memory.creeps` 非空
-- 每个 creep 的 `role` 属于 `Harvester` / `Builder` / `Upgrader` / `Carrier`
-- 如果观察房间内存在 spawn，窗口内 creep 总数不下降
+- `Memory.creeps` 非空，且每个 creep 的 `role` 属于 `Harvester` / `Builder` / `Upgrader` / `Carrier` / `Supplier` / `Worker`
 - `Memory.version` 等于当前代码的 `CURRENT_MEMORY_VERSION`
-- 指定 `--room` 时额外断言：`Memory.stats` 包含该房、该房至少一个 `Harvester` 命名含房名且 `sourceId` 非空、spawn 能量采样非零且归零后能恢复
+- `Memory.stats` 包含 time、`cpu.used`、rooms；所有 `--room` 都在 `Memory.stats.rooms` 中
+- 每个 `--room`：至少一只 Harvester 名称含房名，且带 `sourceId`、`logisticsJob`（`mine-*`）或 `miningSpot.sourceId`
+- 每个 `--room`：spawn 能量采样 `max > 0`，若出现 0 需后续恢复，或窗口结束时仍在孵化中（`spawning` 非空）；房间 `energyAvailable > 0` 且容量 > 0，若出现 0 后续必须恢复
+- 至少一只 creep 满足 `--min-body-cost`（默认 800）且 `--min-body-parts`（默认 12）
+- 观察到 spawn 时 creep 总数不下降；允许死亡→补孵的最多 1 只短暂下降，但窗口内必须恢复到基线
+- `--room` 可重复传递多个房间；共享客户端在 `scripts/screeps-api.ts`，兼容公开服 `room-objects` 带 `ok:1` 与私服不带 `ok` 的响应差异
 
 输出：stdout 先打印 JSON 报告，再打印人类可读摘要；build 日志走 stderr。失败时退出码为 1，并带上 API 原始错误。脚本不使用 mock，任何上传或 API 异常都会直接判失败。
 
@@ -465,7 +523,7 @@ bun run e2e --dest default       # 结构上支持，本轮不要向 MMO 上传
 ## 发布与回滚
 
 ```text
-build → test → push pserver → 观察 → push default（灰度） → 全量
+test → build → stage:sync（公开服快照 → 私服 staging） → e2e(pserver) → 观察 → 用户手动 push default（灰度） → 全量
 ```
 
 - 每次发布保留对应的 `dist/main.cjs` 和 git commit
@@ -569,17 +627,17 @@ A  yakumo.yml
 
 ### 发布顺序
 
-私有服 e2e 跑 200 tick → MMO 灰度；不要提交 `screeps.json`。
+本地单测/构建 → `bun run stage:sync`（公开服地图/对象/Memory 覆盖私服 staging）→ `bun run e2e --dest pserver ...` → 观察日志 → 用户手动 `bun run push:default` → MMO 灰度。自动化不得推送公开服；不要提交 `screeps.json`。
 
 ## 经验教训
 
 ### 1. npm 11 的 allowScripts
 
-`npm install` 显示成功，但 `isolated-vm` 没有编译，screeps 重启时才暴露。以后安装依赖先看 `npm install-scripts ls`，不要只看进程和 CPU。
+`npm install` 显示成功，但 `isolated-vm` / `@screeps/driver` 原生模块没有编译，screeps 重启时才暴露。Node 26 还需 `isolated-vm@7.0.3` 与 `nan@2.30.0`。以后安装依赖先看 `npm install-scripts ls` 和 `npm ls isolated-vm nan`，不要只看进程和 CPU。
 
-### 2. nvm 别名会漂移
+### 2. Node 26 的运行时依赖
 
-`lts/*` 指向当前最新 LTS（Node 26），不是项目需要的 Node 24。`.nvmrc` 写死 `lts/krypton`。
+官方服务器已升级到 Node.js v26；私有服 `.nvmrc` 写 `26`，通过 package.json `overrides` 固定 `isolated-vm@7.0.3`、`nan@2.30.0`，并重建 `screeps`、`isolated-vm`、`@screeps/driver`。Steam API 不可达时使用 `mods/no-steam-api.cjs` 跳过 Steam 初始化，token/password 鉴权不受影响。
 
 ### 3. 私有服 token 不是长期凭证
 
@@ -599,7 +657,7 @@ API 中 `$` 前缀的分支名映射到 `activeWorld: true` 的代码记录。`p
 
 ### 7. 私有服与 MMO 的差异
 
-私有服没有市场、power、shard、portal、nuke 和真实入侵者；CPU 可以随意改。涉及这些的功能必须在 MMO 或 PTR 验证，不能拿私有服结果当生产结论。
+私有服 4.3.4（engine 4.3.4/common 2.16.0）新于此前但落后于公开服新引擎：公开服有 `terminalNode`、`pvpDamage` 等新特性，私有服 4.3.4 只把 `terminalNode` 作为惰性数据保存；私有服也没有市场、power、shard、portal、nuke 和真实入侵者，CPU/tick 可任意改。`Game.creeps` 是否包含孵化中 creep 也不同。完整对比、同脚本一致性验证与地图导入限制见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
 
 ### 8. 先诊断再重试
 

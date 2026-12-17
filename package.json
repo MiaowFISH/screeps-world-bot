@@ -20,6 +20,7 @@
     "push:default": "bun run build && bun scripts/push.ts default",
     "push:pserver": "bun run build && bun scripts/push.ts pserver",
     "room:analyze": "bun scripts/room-analyze.ts",
+    "stage:sync": "bun scripts/stage-sync.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck:test": "tsc -p tsconfig.test.json"

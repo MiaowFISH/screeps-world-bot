@@ -9,18 +9,20 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 - 私有开发服：`100.98.76.83:21025`，SSH `root@100.98.76.83`，部署目录 `/root/screeps-world-server`
 - 公开世界：`screeps.com`
 - 未特别说明时，房间、活动数据和线上行为默认指公开世界 MMO（`screeps.com`）；私有服需明确说明。
-- 本地包管理：Bun；服务器运行时：Node 24 LTS（`lts/krypton`）
+- 本地包管理：Bun；服务器运行时：Node 26 LTS（`.nvmrc` = `26`，当前 v26.13.1）
 
 ## 快速命令
 
-| 命令                   | 作用                              |
-| ---------------------- | --------------------------------- |
-| `bun run build`        | 类型检查 + 打包到 `dist/main.cjs` |
-| `bun run test`         | Vitest 单测                       |
-| `bun run lint`         | oxlint                            |
-| `bun run format:check` | oxfmt 检查                        |
-| `bun run push-pserver` | 构建并上传到私有服 `$activeWorld` |
-| `bun run push-default` | 构建并上传到公开世界 `default`    |
+| 命令                   | 作用                                                                      |
+| ---------------------- | ------------------------------------------------------------------------- |
+| `bun run build`        | 类型检查 + 打包到 `dist/main.cjs`                                         |
+| `bun run test`         | Vitest 单测                                                               |
+| `bun run lint`         | oxlint                                                                    |
+| `bun run format:check` | oxfmt 检查                                                                |
+| `bun run push-pserver` | 构建并上传到私有服 `$activeWorld`                                         |
+| `bun run stage:sync`   | 拉取公开服房间状态与 Memory 覆盖私服 staging，并部署当前构建、观察快 tick |
+| `bun run e2e`          | 构建上传私有服并轮询断言 Memory/能量/身体状态（可重复 `--room`）          |
+| `bun run push-default` | 构建并上传到公开世界 `default`（确认 staging 后由用户手动执行）           |
 
 ## 目录职责
 
@@ -38,13 +40,13 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 - 全局 `_` 是 lodash 3.10.1，不要按 lodash 4 的 API 写。
 - 每个 tick 都会执行 `loop`；一个未捕获异常会让该 tick 剩余逻辑全部跳过。
 - CPU 与 Memory 都是稀缺资源；避免每 tick 重复 `room.find`、全量遍历 `Game.creeps`。
-- `Game.creeps` 不包含正在孵化中的 creep。`Game.spawns` 名称全局唯一，不可假设为 `Spawn1`。
+- 公开 MMO 的 `Game.creeps` 不包含正在孵化中的 creep；私有服 4.3.4 会把孵化中的 creep 放进 `Game.creeps`。`Game.spawns` 名称全局唯一，不可假设为 `Spawn1`。
 
 ## 代码约定
 
 - 新行为先有验证：纯逻辑写 Vitest；跨 tick 行为在私有服跑 scenario。
 - 扩展任何房间时，优先打通交通，再建设中央容器、Spawn 和后续设施。矿点 Worker 从各自矿点向中央铺路；矿路联通后固定采矿，由独立 Carrier 运输，中央容器交给母房 Builder 在道路完成后建设。
-- 不要把未验证逻辑直接推到公开世界。发布顺序：私有服 → 观察 → MMO 灰度。
+- 推送公开服前先用 `bun run stage:sync` 拉取公开服对应房间的地图与 Memory 到私有服，跑 `bun run e2e --dest pserver --ticks 60 --room <room>...` 验证并观察；确认无误后要求用户手动执行 `bun run push:default`，自动化不得直接推送公开服。
 - Memory 字段先改 `src/types.ts`，再加逻辑。
 - 新增 role 时同时处理：body、spawn 配额、role 分发、Memory 字段。
 - 迁移或上线新计划时，先按岗位盘点在役 Creep；优先让合适的现役人员借调或接班，保留未交接的关键岗位，仍有缺口才孵化。
@@ -54,9 +56,10 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 
 ## 环境陷阱
 
-- 服务器 `.nvmrc` 固定为 `lts/krypton`。`lts/*` 会漂移到 Node 26，screeps 原生依赖不可用。
-- npm 11 默认阻止 install scripts。安装或升级依赖后先跑 `npm install-scripts ls`，确认 `isolated-vm` 等没有被跳过；需要时 `npm install-scripts approve <pkg>` 再 `npm rebuild`。
-- 私有服 `mods.json` 写 `node_modules/screepsmod-auth` 这类路径，不能只写包名。
+- 私有服使用 Node 26（`.nvmrc` = `26`）。Node 26 需要 `isolated-vm@7.0.3` 与 `nan@2.30.0`；私有服 `package.json` 通过 `overrides` 固定，`screeps` 为 `4.3.4`（engine 4.3.4 / common 2.16.0）。
+- npm 11 默认阻止 install scripts。安装或升级依赖后先跑 `npm install-scripts ls`，确认 `isolated-vm`/`@screeps/driver`/`screeps` 没有被跳过；需要时 `npm install-scripts approve --allow-scripts-pin <pkg>` 再 `npm rebuild`。
+- 私有服 `mods.json` 写 `node_modules/screepsmod-auth` 这类路径，不能只写包名；`mods/no-steam-api.cjs` 用于在 Steam 网络不可达时跳过 Steam API 初始化（token/password 鉴权仍由 `screepsmod-auth` 提供）。
+- 私有服 staging 用 LokiJS 单文件 `db.json`：`env.data["memory:<userId>"]` 存 Memory，`activeRooms` 必须在导入后预置同步房间，`terrainData` 是全部 `rooms.terrain` 的 deflate+base64 缓存，删除会导致引擎循环报错。
 - 私有服原生 token 是 60 秒会话 token。长期自动化使用 `screepsmod-auth` 的持久 token（`auth.createAuthToken`），已写入本地 `screeps.json`。
 - `$activeWorld` 是私有服 API 的特殊分支名，指向 `activeWorld: true` 的那份代码。
 - 私有服 tick 用 `system.setTickDuration(ms)` 调整；`setTickRate` 已弃用。
@@ -64,7 +67,8 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 ## 文档
 
 - [ARCHITECTURE.md](ARCHITECTURE.md)：运行时模型、数据流、模块边界、私有服拓扑
-- [DEVELOPMENT.md](DEVELOPMENT.md)：环境、命令、私有服运维、回归与发布清单
+- [DEVELOPMENT.md](DEVELOPMENT.md)：环境、命令、私有服运维、staging 流程、回归与发布清单
+- [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)：公开服与私有服引擎差异、同脚本一致性与地图导入结论
 - [TODO.md](TODO.md)：当前进度与下一步
 - [USER-GUIDE.md](USER-GUIDE.md)：面向使用者的操作说明
 - 本地官方文档：`docs/official/`，Screeps 官方文档源码。玩法与机制在 `source/`，API 参考在 `api/source/`。查 API 先读这里，不要凭记忆。

@@ -1,6 +1,6 @@
 # TODO
 
-更新时间：2026-12-08
+更新时间：2026-12-17
 当前阶段：0，迭代链路
 
 12 月 8 日 `shard3` 快照中，主房 `E28S57` 已到 RCL5，建成 20 座 Extension、2 座 Tower、Storage 和 5 个容器。西房 `E27S57` 已到 RCL4，建成 12 座 Extension、1 座 Tower、Spawn 和 4 个容器，余下 8 座 Extension 和 Storage 已有工地。
@@ -21,9 +21,7 @@
 
 ## 下一步
 
-- [ ] 私有服 staging profile：RCL3 房间 / 1 秒 tick / CPU 20，用于发布前回归；当前私有服没有 RCL3 房
-- [ ] e2e 增加 spawn 能量采样与 800 身体断言：连续采样确认 spawn/房间能量不归零、观察到 12 部件身体
-- [ ] e2e `creeps-non-decreasing` 容忍死亡→补孵的短暂 14→13→14，避免误报
+- [ ] 公开服发布流程：代码改动先在私有服 staging 用 `bun run stage:sync`（拉取公开服 owned rooms 状态与 Memory）验证，`bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57` 通过并观察后再由用户手动执行 `bun run push:default`。
 - [ ] 两房灰度观察。核对主房施工期间的控制器补给和塔能量，以及西房矿工本地接班。
 - [ ] 多房与跨 tick 房间缓存：当前每房每 tick 重新 find，规模上去需要评估 CPU
 - [ ] 关注列表：W22N18（RCL8，布局参考；未来情报/扩张观察对象）
@@ -31,6 +29,11 @@
 
 ## 已完成
 
+- [x] 私有服升级 Node.js 26.13.1（`.nvmrc` = `26`）+ `screeps@4.3.4`（engine 4.3.4 / common 2.16.0），通过 `overrides` 固定 `isolated-vm@7.0.3`、`nan@2.30.0` 并重建原生模块；`mods/no-steam-api.cjs` 使 token/password 鉴权的私服在 Steam 网络不可达时正常监听 21025。
+- [x] 私有服 staging 同步：`scripts/screeps-api.ts`、`scripts/stage-sync.ts`、`scripts/pserver-apply.cjs`（LokiJS 停服备份改库）；公服 `E27S57`/`E28S57` 地形 + 399 对象 + Memory 导入私服，owner 映射 MichaelBot、`gameTime` 对齐快照 tick、重建 `terrainData`/`activeRooms`、写入 `activeWorld` 代码；100ms tick 下实测 41 tick 正常推进。
+- [x] E2E 增强：多 `--room`、spawn/房间能量正且归零可恢复断言、800 能量/12 部件身体断言、`creeps-non-decreasing` 容忍 1 只短暂下降且需恢复、macOS/Linux/Windows 均可运行的共享 API 客户端（兼容私服 room-objects 无 `ok` 字段）。
+- [x] 引擎差异与地图导入结论：`docs/ENGINE-COMPARISON.md`（公服 package 251/Node 26 与私服 4.3.4 差异、同脚本逐字节一致验证、`terminalNode` 惰性保存限制、导入步骤与恢复方式）。
+- [x] 坐标结论修正：source/controller/mineral 可生成在墙格；REST `room-terrain` 与 `room-objects` 同用 `y*50+x` 网格；`scripts/map-pull.ts`、`scripts/map-analyze.ts`、`README.md`、`docs/MMO-STATUS.md` 已同步。
 - [x] `E27S57` 路网、中央箱、Spawn 和控制器供能链已建成，进入 RCL4 本地调度。
 - [x] E28S57 蓝图 v2（2026-12-04）：按新 room planner JSON 更新为 5 extension + 42 road + 1 container (31,32)；新增 road (31,33)/(30,32)/(29,31)/(28,30)/(27,29)；另外四个 container (28,29)/(29,30)/(30,31)/(27,28) 已从蓝图撤掉，写入 `removedContainers` 只清理旧工地（每个 5000 能量，暂不建）；`nextBlueprintAction` 顺序为前 2 ext → 全部 road → 剩余 ext → container，container 允许 plain/swamp，其它蓝图外 container 工地保留；`blueprintPlanSignature` 纳入 container 数量，container 掉落后会重新规划；`test/blueprint.test.ts` 与 `test/build-plan.test.ts` 覆盖
 - [x] harvester 远距离投递折返（2026-12-04）：`src/role/harvester.ts` 新增 `preferEnergyDelivery`，比较「去投递 + 投递后回 source」与「去建造/控制器 + 回 source」的完整行程，只有投递不亏才接受；`src/role/energy.ts` 的 `findEnergyTarget`/`deliverEnergy` 增加 accept 过滤；`test/harvester.test.ts` 覆盖控制器旁不折返与 ext 旁正常投递
@@ -65,7 +68,7 @@
 - [x] 停止每 tick `console.log`：只在 spawn 成功/异常与 loop 异常时输出
 - [x] `scripts/e2e.ts`：构建 → 上传私有服 → 等 N tick → 拉 Memory → 断言关键状态
 - [x] e2e 基础覆盖：spawn 不卡死、角色合法、creep 数不下降
-- [x] 私有服基础链路：`.nvmrc` 固定 `lts/krypton`，修复 npm 11 install scripts，`isolated-vm` 编译通过
+- [x] 私有服基础链路：nvm + `screepsmod-auth`/`screepsmod-admin-utils` + 持久 token + 快 tick；2026-12-17 已升级到 Node 26 与 `screeps@4.3.4`
 - [x] 加载 `screepsmod-auth` 与 `screepsmod-admin-utils`
 - [x] 创建持久 API token，写入本地 `screeps.json`
 - [x] 私有服 tick 从 1/s 调到约 10/s（`system.setTickDuration(100)`）
