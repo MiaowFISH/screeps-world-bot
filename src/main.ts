@@ -114,10 +114,6 @@ function runTick(): void {
     states.push(state);
   }
 
-  cleanInactiveRoomMemory(
-    Memory,
-    states.map((state) => state.room.name),
-  );
   handleOrphanCreeps(creeps, states);
 
   for (const state of states) {
@@ -137,6 +133,10 @@ function runTick(): void {
   }
 
   flushMovement();
+  cleanInactiveRoomMemory(
+    Memory,
+    states.map((state) => state.room.name),
+  );
   writeStats(states, Object.keys(Memory.creeps).length);
 }
 

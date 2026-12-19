@@ -49,21 +49,45 @@ describe("migrateMemory", () => {
     expect(memory.creeps.Harvester1).toEqual({ role: "Harvester", sourceId: "abc" });
   });
 
-  it("clears the west reinforcement schedule and keeps legacy creeps available for transition", () => {
+  it("clears the west reinforcement schedule, legacy probes, and blueprint layout flags while preserving non-blueprint rooms", () => {
     const home = { rcl4LayoutComplete: true as const, expansionRoad: true, westExpansion: true, westEntranceSupply: { nextDeparture: 30 } };
     const west = { manualLayout: true, westEntrance: true, westLocalSupply: true };
+    const frontier = { manualLayout: true };
     const carrier = { role: "Carrier", room: "E28S57", logisticsJob: "expansion-carrier", westEntranceDeparted: true };
     const miner: CreepMemory = { room: "E27S57", role: "Harvester", logisticsMine: "mine-east", westJob: "miner" };
     const memory = memoryWith({
       version: 2,
-      rooms: { E28S57: home, E27S57: west },
+      rooms: { E28S57: home, E27S57: west, W9N9: frontier },
       creeps: { carrier: carrier as unknown as CreepMemory, miner },
+      probe: { tick: 1 },
+      probe2: { tick: 2 },
+      probe3: { tick: 3 },
+      roomCleanup: { removed: 21 },
+    } as Partial<Memory>);
+
+    migrateMemory(memory);
+
+    expect(memory.version).toBe(4);
+    expect(memory.rooms).toEqual({ W9N9: { manualLayout: true } });
+    expect(memory.creeps).toEqual({ carrier: { role: "Carrier", room: "E28S57" }, miner });
+    expect((memory as Memory & Record<string, unknown>).probe).toBeUndefined();
+    expect((memory as Memory & Record<string, unknown>).probe2).toBeUndefined();
+    expect((memory as Memory & Record<string, unknown>).probe3).toBeUndefined();
+    expect((memory as Memory & Record<string, unknown>).roomCleanup).toBeUndefined();
+  });
+
+  it("preserves active room settings like labInputs during v4 cleanup", () => {
+    const memory = memoryWith({
+      version: 3,
+      rooms: {
+        E28S57: { manualLayout: true, rcl4LayoutComplete: true, labInputs: [RESOURCE_OXYGEN] } as unknown as RoomMemory,
+        E27S57: {},
+      },
     });
 
     migrateMemory(memory);
 
-    expect(memory.rooms).toEqual({ E28S57: { rcl4LayoutComplete: true }, E27S57: { manualLayout: true } });
-    expect(memory.creeps).toEqual({ carrier: { role: "Carrier", room: "E28S57" }, miner });
+    expect(memory.rooms).toEqual({ E28S57: { labInputs: [RESOURCE_OXYGEN] } });
   });
 });
 
@@ -105,16 +129,18 @@ describe("cleanInactiveRoomMemory", () => {
     expect(memory.rooms).toEqual({ W9N9: { spawnWaitSince: 100 } });
   });
 
-  it("deletes empty room entries but keeps other fields", () => {
+  it("deletes empty room entries for both active and inactive rooms while keeping populated ones", () => {
     const memory = memoryWith({
       rooms: {
+        E27S57: {},
         W1N1: {},
         W2N2: { spawnWaitSince: 300 },
+        E28S57: { labInputs: [RESOURCE_OXYGEN] },
       },
     });
 
-    cleanInactiveRoomMemory(memory, []);
+    cleanInactiveRoomMemory(memory, ["E27S57", "E28S57"]);
 
-    expect(memory.rooms).toEqual({});
+    expect(memory.rooms).toEqual({ E28S57: { labInputs: [RESOURCE_OXYGEN] } });
   });
 });

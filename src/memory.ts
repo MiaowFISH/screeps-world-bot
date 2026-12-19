@@ -1,10 +1,13 @@
+import { getRoomBlueprint } from "./blueprints/index.js";
+
 /** 当前 Memory 结构版本；没有 version 字段的旧 Memory 视为 0。 */
-export const CURRENT_MEMORY_VERSION = 3;
+export const CURRENT_MEMORY_VERSION = 4;
 
 /**
  * 版本号 -> 从上一版升级到该版本的迁移。
  * 2：删除自动拆墙遗留的 rooms[room].dismantle（该功能已整体移除）。
  * 3：西房自治，清除跨房增援状态。
+ * 4：清理早期诊断遗留顶层键（probe* / roomCleanup）及过时房间布局标记（rcl4LayoutComplete 与蓝图房上的 manualLayout）。
  */
 const migrations: Record<number, (memory: Memory) => void> = {
   1: (memory) => {
@@ -40,6 +43,29 @@ const migrations: Record<number, (memory: Memory) => void> = {
       if (legacy.logisticsJob === "expansion-carrier") delete legacy.logisticsJob;
     }
   },
+  4: (memory) => {
+    const legacyRoot = memory as Memory & {
+      probe?: unknown;
+      probe2?: unknown;
+      probe3?: unknown;
+      roomCleanup?: unknown;
+    };
+    delete legacyRoot.probe;
+    delete legacyRoot.probe2;
+    delete legacyRoot.probe3;
+    delete legacyRoot.roomCleanup;
+
+    for (const [roomName, room] of Object.entries(memory.rooms ?? {})) {
+      if (!room) {
+        delete memory.rooms[roomName];
+        continue;
+      }
+      const legacyRoom = room as RoomMemory & { rcl4LayoutComplete?: unknown };
+      delete legacyRoom.rcl4LayoutComplete;
+      if (getRoomBlueprint(roomName)) delete legacyRoom.manualLayout;
+      if (Object.keys(legacyRoom).length === 0) delete memory.rooms[roomName];
+    }
+  },
 };
 
 /**
@@ -61,19 +87,21 @@ export function findDeadCreepMemoryNames(
 }
 
 /**
- * 清理本 tick 不再处理的房间上的临时字段；房间条目为空时一并删除。
- * 房间被关闭、controller 丢失或暂时不可见时，spawn 等待标记不应悬空。
+ * 清理本 tick 不再处理的房间上的临时字段，并移除所有空房间条目。
+ * 房间被关闭、controller 丢失或暂时不可见时，spawn 等待标记不应悬空；
+ * 活跃房间若仅因读取 room.memory 产生了空对象，也在 tick 结束前顺手回收。
  */
 export function cleanInactiveRoomMemory(memory: Memory, activeRoomNames: readonly string[]): void {
   if (!memory.rooms) return;
   for (const roomName of Object.keys(memory.rooms)) {
-    if (activeRoomNames.includes(roomName)) continue;
     const roomMemory = memory.rooms[roomName];
     if (!roomMemory) {
       delete memory.rooms[roomName];
       continue;
     }
-    delete roomMemory.spawnWaitSince;
+    if (!activeRoomNames.includes(roomName)) {
+      delete roomMemory.spawnWaitSince;
+    }
     if (Object.keys(roomMemory).length === 0) delete memory.rooms[roomName];
   }
 }
