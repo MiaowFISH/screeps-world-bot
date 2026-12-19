@@ -87,6 +87,7 @@ async function run(name, ticks, codeTimestamp) {
       userPowerCreeps: {},
       transactions: { incoming: [], outgoing: [] },
       market: { orders: {}, history: {}, myOrders: [] },
+      terminalConnectivity: null,
     };
     const tick = await start.apply(undefined, [new ivm.ExternalCopy(data).copyInto({ release: true })]);
     const result = await tick.apply(undefined, [], { result: { copy: true } });

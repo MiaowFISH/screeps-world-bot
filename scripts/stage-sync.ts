@@ -315,7 +315,7 @@ async function pullSnapshot(options: StageOptions, sourceConfig: ScreepsConfig, 
 }
 
 function stopPserver(sshTarget: string): void {
-  const listGroupsCommand = `ps -eo pgid=,comm=,args= | awk '($2=="node" || $2=="node-MainThread") && index($0,"node_modules/.bin/screeps start") > 0 {print $1}' | sort -u`;
+  const listGroupsCommand = `ps -eo pgid=,comm=,args= | awk '($2=="node" || $2=="node-MainThread") && index($0,"node_modules/@screeps/launcher/bin/screeps.js start") > 0 {print $1}' | sort -u`;
   const groups = sshExec(sshTarget, listGroupsCommand)
     .split(/\s+/)
     .filter((value) => /^\d+$/.test(value));
@@ -413,11 +413,13 @@ async function main(): Promise<number> {
     report.stage = "apply-snapshot";
     const helperLocal = fileURLToPath(new URL("./pserver-apply.cjs", import.meta.url));
     const helperRemote = `${options.serverDir}/.staging-apply.cjs`;
+    const snapshotRemote = `${options.serverDir}/.staging-snapshot.json`;
     scpFile(sshTarget, helperLocal, helperRemote);
+    scpFile(sshTarget, snapshotFile, snapshotRemote);
     const applyOutput = sshExec(
       sshTarget,
-      `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null 2>&1 && node .staging-apply.cjs; status=$?; rm -f .staging-apply.cjs; exit $status`,
-      JSON.stringify(snapshot),
+      `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null 2>&1 && node .staging-apply.cjs < .staging-snapshot.json; status=$?; rm -f .staging-apply.cjs .staging-snapshot.json; exit $status`,
+      undefined,
       180_000,
     );
     const applySummary = JSON.parse(lastJsonLine(applyOutput)) as ApplySummary;
@@ -426,7 +428,7 @@ async function main(): Promise<number> {
     report.stage = "start-pserver";
     sshExec(
       sshTarget,
-      `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null && (setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &) ; echo STARTED`,
+      `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null && (setsid nohup node node_modules/@screeps/launcher/bin/screeps.js start > start.log 2>&1 < /dev/null &) ; echo STARTED`,
       undefined,
       20_000,
     );

@@ -9,7 +9,7 @@ Screeps 引擎每 tick 调用一次 `loop`，产物为单文件 CommonJS `dist/m
 - **单 tick 复用快照**：`collectRoomState` 每房每 tick 只做一次 `FIND_STRUCTURES`，单次遍历同时产出 `structures`、`spawns`、`towers`、`containers`、`roads`、`roadKeys`、`blockingStructures` 与 `damagedStructures`，直接注入 `blockingStructureCache` 和 `primeRoomPathCache`，避免热路径重复 `room.find`。
 - **路径跨 tick 复用**：每只 Creep 缓存当前目标路径最长 50 tick，目标不变且剩余格无新阻挡时直接沿用；同 tick 通过 `traffic.ts` 统一结算对向换位、装货位预留与受阻 3 tick 临时绕行。
 
-引擎差异：官方 MMO 的 `Game.creeps` 不包含正在孵化的 creep；私有服 4.3.4 会把这些 creep 放进 `Game.creeps`（`spawning: true`）。`Memory.creeps` 清理必须先收集所有 `spawn.spawning.name` 白名单再删除。公开服已升级到 Node.js v26 且引擎新于 standalone 4.3.4（含 `terminalNode`、`pvpDamage` 等），逐项差异与同脚本验证结论见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
+引擎差异：官方 MMO 的 `Game.creeps` 不包含正在孵化的 creep；私有服 4.4.3 会把这些 creep 放进 `Game.creeps`（`spawning: true`）。`Memory.creeps` 清理必须先收集所有 `spawn.spawning.name` 白名单再删除。私有服运行 engine 4.4.3 / common 2.17.0，`terminalNode`、终端连通网格与 `pvpDamage` 等已通过 driver 兼容 mod 启用；与公开服的逐项差异及验证结论见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
 
 ## 当前数据流
 
@@ -75,7 +75,7 @@ flowchart LR
 
 ## 私有服拓扑
 
-- Node.js 26.13.1（`.nvmrc` = `26`），Screeps `4.3.4`（`@screeps/engine@4.3.4`、`@screeps/common@2.16.0`），LokiJS 单文件数据库 `db.json`，游戏端口 `21025`，CLI 端口 `localhost:21026`，`tickRate = 100`（约 10 tick/s），staging 用户 CPU 20。
-- Node 26 原生依赖通过 `overrides` 固定为 `isolated-vm@7.0.3` 与 `nan@2.30.0`；`mods/no-steam-api.cjs` 在 Steam 网络不可达时跳过 Steam API 初始化，鉴权使用 `screepsmod-auth` 持久 token。
+- Node.js 26.13.1（`.nvmrc` = `26`），逐包安装 `@screeps/engine@4.4.3`、`@screeps/common@2.17.0`、`@screeps/backend@3.3.3`、`@screeps/driver@5.3.0`、`@screeps/launcher@4.2.1`、`@screeps/storage@5.1.4`、`@screeps/pathfinding@0.4.17`（不用 `screeps` 元包，启动 `node node_modules/@screeps/launcher/bin/screeps.js start`），LokiJS 单文件数据库 `db.json`，游戏端口 `21025`，CLI 端口 `localhost:21026`，`tickRate = 100`（约 10 tick/s），staging 用户 CPU 20。
+- Node 26 原生依赖通过 `overrides` 固定为 `isolated-vm@7.0.3` 与 `nan@2.30.0`，driver runtime 在依赖安装后手动 `npm run build` 生成；`mods/no-steam-api.cjs` 在 Steam 网络不可达时跳过 Steam API 初始化，鉴权使用 `screepsmod-auth` 持久 token；`mods/engine-443-driver-compat.cjs` 补齐 engine 4.4.3 所需的 `terminalNodes`、`getTerminalGrid` 与 `terminalConnectivity` 注入。
 - `bun run stage:sync` 拉取公开服 owned rooms 的地形、房间对象与 Memory 覆盖私服 staging：对象保留 `_id` 与状态、MMO 用户映射到 `pserver.username`、`gameTime` 对齐快照 tick、Memory 存在 `env.data["memory:<userId>"]`、重建 `terrainData` 并预置 `activeRooms`、当前构建写入 `activeWorld` 代码记录。私服旧世界自动备份 `db.json.bak-pre-stage-*`。
 - 发布顺序：本地单测/构建 → `stage:sync` + `e2e --dest pserver` 验证 → 用户手动 `push:default` 到 MMO 灰度/全量；自动化不得推送公开服。

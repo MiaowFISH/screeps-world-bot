@@ -151,17 +151,17 @@ nvm use   # 读取 .nvmrc: 26（当前 v26.13.1）
 启动 / 重启（找父进程组后整组结束，再重新启动）：
 
 ```bash
-pid=$(pgrep -f "^node node_modules/.bin/screeps start$" | head -1)
+pid=$(pgrep -f "^node node_modules/@screeps/launcher/bin/screeps.js start$" | head -1)
 if [ -n "$pid" ]; then pgid=$(ps -o pgid= -p "$pid" | tr -d ' '); kill -TERM -- -"$pgid"; sleep 2; kill -KILL -- -"$pgid" 2>/dev/null || true; fi
 cd /root/screeps-world-server
 export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use >/dev/null
-(setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &)
+(setsid nohup node node_modules/@screeps/launcher/bin/screeps.js start > start.log 2>&1 < /dev/null &)
 ```
 
 调整 tick 速度：
 
 ```bash
-node node_modules/.bin/screeps cli
+node node_modules/@screeps/launcher/bin/screeps.js cli
 # CLI 内：
 system.setTickDuration(100)   # 100ms，约 10 tick/s
 ```
@@ -188,7 +188,7 @@ token 失效。私有服原生 token 只有 60 秒；确认使用的是 `auth.cr
 
 **服务器重启后 bot 不跑**
 
-先看 `/root/screeps-world-server/start.log` 和 `logs/backend.log`。常见原因是 Node 版本不是 26，或 Node 26 下 `isolated-vm`/`nan` 覆盖未生效、`@screeps/driver` 原生模块未重建。
+先看 `/root/screeps-world-server/start.log` 和 `logs/backend.log`。常见原因是 Node 版本不是 26，或 Node 26 下 `isolated-vm`/`nan` 覆盖未生效、`@screeps/driver` 原生模块未重建、driver runtime（`build/runtime.bundle.js` 与 `runtime.snapshot.bin`）未手动构建，或 `mods/engine-443-driver-compat.cjs` 未放入 `mods.json`。
 
 **npm install 很慢但没报错**
 
@@ -196,11 +196,12 @@ npm 11 会跳过 install scripts。运行：
 
 ```bash
 npm install-scripts ls
-npm install-scripts approve --allow-scripts-pin isolated-vm@7.0.3 screeps@4.3.4
-npm rebuild isolated-vm @screeps/driver screeps
+npm install-scripts approve --allow-scripts-pin @screeps/driver@5.3.0 isolated-vm@7.0.3
+npm rebuild isolated-vm @screeps/driver
+(cd node_modules/@screeps/driver && npm run build)
 ```
 
-Node 26 需要 `isolated-vm@7.0.3` 与 `nan@2.30.0`（package.json `overrides`）。
+Node 26 需要 `isolated-vm@7.0.3` 与 `nan@2.30.0`（package.json `overrides`）；私有服逐包安装 `@screeps/engine@4.4.3` 等 `@screeps/*` 包，不使用 `screeps` 元包。
 
 **spawn 一直不出 creep**
 

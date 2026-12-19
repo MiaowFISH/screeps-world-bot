@@ -3,11 +3,11 @@
 ## 环境
 
 - 本地：Bun（脚本用 Bun 运行）
-- 私有服：Node.js 26 LTS（当前 v26.13.1，`.nvmrc` = `26`），Screeps `4.3.4`（engine 4.3.4 / common 2.16.0 / backend 3.3.3 / driver 5.3.0）
-- 公开世界：由 `screeps.com` 托管；官方已更新至 Node.js v26，服务端引擎新于 standalone 4.3.4（详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)）
+- 私有服：Node.js 26 LTS（当前 v26.13.1，`.nvmrc` = `26`），逐包安装 `@screeps/engine@4.4.3` / `@screeps/common@2.17.0` / `@screeps/backend@3.3.3` / `@screeps/driver@5.3.0` / `@screeps/launcher@4.2.1` / `@screeps/storage@5.1.4` / `@screeps/pathfinding@0.4.17`（不安装 `screeps` 元包）
+- 公开世界：由 `screeps.com` 托管；官方已更新至 Node.js v26，服务端引擎支持 `terminalNode`、`pvpDamage` 等特性（详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)）
 - 未特别指定环境时，房间数据和线上行为默认按公开世界 MMO 处理；私有服只用于明确指定的 staging 与回归。
 
-Node 26 下 `screeps` 自带的旧版原生依赖无法编译：私有服用 `overrides` 固定 `isolated-vm@7.0.3` 与 `nan@2.30.0`，并重建 `@screeps/driver`。旧 `.nvmrc` 的 `lts/krypton` 限制已移除。
+Node 26 下旧版原生依赖无法编译：私有服用 `overrides` 固定 `isolated-vm@7.0.3` 与 `nan@2.30.0`，并重建 `@screeps/driver` 原生模块。移除 `screeps` 元包后其 postinstall 不再执行，安装依赖后需在 `node_modules/@screeps/driver` 手动 `npm run build` 生成 `build/runtime.bundle.js` 与 `runtime.snapshot.bin`。旧 `.nvmrc` 的 `lts/krypton` 限制已移除。
 
 ## 命令
 
@@ -40,8 +40,8 @@ bun run stage:sync -- --ticks 60
 
 - 构建当前代码；
 - 从公开服拉取 owned rooms（默认全部，可用 `--room` 指定）的 `/api/game/time`、`room-terrain?encoded=1`、`room-objects`、`user/memory`，保存到 `.cache/staging/`；
-- 停私服、备份 `db.json` 为 `db.json.bak-pre-stage-<timestamp>`，用 `scripts/pserver-apply.cjs`（LokiJS）覆盖私服 staging：清掉旧对象，写入公开服对象（保留 `_id`/状态，owner 映射到 `pserver.username`）、地形、Memory、`gameTime` 对齐快照 tick，重建 `terrainData` 并把同步房间写入 `activeRooms`，把本地 `dist/main.cjs` 写入 `activeWorld` 代码记录；
-- 用 Node 26 重启私服并等待 `--ticks` 个 100ms 快速 tick，输出 `Game.time`、Memory 版本/角色/CPU/房间状态摘要，并校验 `$activeWorld` 与本地构建一致。
+- 停私服（匹配 `node_modules/@screeps/launcher/bin/screeps.js start`）、备份 `db.json` 为 `db.json.bak-pre-stage-<timestamp>`，把快照文件 `scp` 到私服后用 `scripts/pserver-apply.cjs`（LokiJS）覆盖私服 staging：清掉旧对象与 `terminalGrid` 缓存，写入公开服对象（保留 `_id`/状态，owner 映射到 `pserver.username`）、地形、Memory、`gameTime` 对齐快照 tick，重建 `terrainData` 并把同步房间写入 `activeRooms`，把本地 `dist/main.cjs` 写入 `activeWorld` 代码记录；
+- 用 Node 26 执行 `node node_modules/@screeps/launcher/bin/screeps.js start` 重启私服并等待 `--ticks` 个 100ms 快速 tick，输出 `Game.time`、Memory 版本/角色/CPU/房间状态摘要，并校验 `$activeWorld` 与本地构建一致。
 
 3. 断言 E2E：
 
@@ -49,7 +49,7 @@ bun run stage:sync -- --ticks 60
 bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
 ```
 
-E2E 会重新 build 并上传 `$activeWorld`，轮询 60 tick 并检查：时间推进、`Memory.version`、`Memory.stats`、每房 Harvester 岗位、角色合法、spawn 能量正且归零后恢复、房间能量正且归零后恢复、至少一只 creep 达到 800 能量 / 12 部件身体、creep 总数稳定（允许死亡→补孵的 1 只短暂下降且之后恢复）。详见 [e2e 验收](#e2e-验收)。4. 观察日志确认无异常：
+E2E 会重新 build 并上传 `$activeWorld`，轮询 60 tick 并检查：时间推进、`Memory.version`、`Memory.stats`、每房 Harvester 岗位、角色合法、spawn 能量正且归零后恢复（窗口内未采到 0 视为通过）、房间能量正且归零后恢复、至少一只 creep 达到 800 能量 / 12 部件身体、creep 总数稳定（允许换班重叠结束或死亡→补孵造成的 1 只下降，保持在基线 -1 以内）。详见 [e2e 验收](#e2e-验收)。4. 观察日志确认无异常：
 
 ```bash
 ssh root@100.98.76.83 'tail -n 100 /root/screeps-world-server/logs/engine_main.log; tail -n 60 /root/screeps-world-server/logs/engine_processor1.log'
@@ -57,7 +57,7 @@ ssh root@100.98.76.83 'tail -n 100 /root/screeps-world-server/logs/engine_main.l
 
 `logs/backend.log` 里 GET `/api/game/time` 的 `ERR_HTTP_HEADERS_SENT` 是已知重复路由噪音，不代表 loop 异常。5. 根据观察调整代码。只改代码时直接重跑 `bun run e2e --dest pserver ...` 即可在同一个 staging 快照上迭代；需要刷新公开服状态时再跑 `bun run stage:sync`。6. 确认无误后，**由用户手动执行** `bun run push:default` 推送公开服。自动化不得调用 `push:default`，也不得把 `e2e --dest default` 当作发布步骤。7. 恢复私服旧世界：按 `stage:sync` 输出的 `backupFile` 执行 `cp <backupFile> /root/screeps-world-server/db.json`，再重启私服。
 
-限制：公开服新引擎的 `terminalNode` 在私有服 4.3.4 中只作为惰性对象保存，不模拟终端网络；市场、power、shard、nuke 等 MMO 独有能力无法在私有服验证。详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
+限制：私有服 engine 4.4.3 / common 2.17.0 原生支持 `terminalNode`、终端节点重生/修复与终端连通网格，兼容 mod 补齐了公开 `@screeps/driver@5.3.0` 缺失的驱动接口；市场、power、shard、nuke 等 MMO 独有能力仍无法在私有服验证。详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
 
 ## 私有服运维
 
@@ -80,18 +80,22 @@ node -v   # v26.x（当前 v26.13.1）
 ### Node 26 升级要点
 
 - `.nvmrc` 写 `26`，不再固定 `lts/krypton`。
-- `package.json` 依赖 `screeps@4.3.4`，并用 `overrides` 固定 `isolated-vm@7.0.3`、`nan@2.30.0`（Node 26 下旧 6.x / 2.25.0 无法编译）。
+- `package.json` 逐包依赖 `@screeps/engine@4.4.3`、`@screeps/common@2.17.0`、`@screeps/backend@3.3.3`、`@screeps/driver@5.3.0`、`@screeps/launcher@4.2.1`、`@screeps/storage@5.1.4`、`@screeps/pathfinding@0.4.17`（不装 `screeps` 元包），并用 `overrides` 固定 `isolated-vm@7.0.3`、`nan@2.30.0`（Node 26 下旧 6.x / 2.25.0 无法编译）。
 - 安装与原生模块：
 
 ```bash
-npm pkg set dependencies.screeps="^4.3.4"
+npm install --save-exact @screeps/engine@4.4.3 @screeps/common@2.17.0 @screeps/backend@3.3.3 \
+  @screeps/driver@5.3.0 @screeps/launcher@4.2.1 @screeps/storage@5.1.4 @screeps/pathfinding@0.4.17
 npm pkg set overrides.isolated-vm="7.0.3"
 npm pkg set overrides.nan="2.30.0"
-npm install-scripts approve --allow-scripts-pin screeps@4.3.4 isolated-vm@7.0.3
+npm install-scripts approve --allow-scripts-pin @screeps/driver@5.3.0 isolated-vm@7.0.3
 npm install
-npm rebuild screeps isolated-vm @screeps/driver
-node -e "require('isolated-vm'); require('@screeps/driver'); console.log('ok')"
+npm rebuild isolated-vm @screeps/driver
+(cd node_modules/@screeps/driver && npm run build)
+node -e "require('isolated-vm'); require('@screeps/driver'); require('@screeps/engine/dist/terminal-network'); console.log('ok')"
 ```
+
+`allowScripts` 需保留 `@screeps/driver@5.3.0`、`isolated-vm@7.0.3`、github isolated-vm、`es5-ext@0.10.64`、`uglifyjs-webpack-plugin@0.4.6` 的批准；driver 的 webpack 构建依赖后两者的脚本。`@screeps/pathfinding` 不在 engine 4.4.3 的依赖里，但 driver 的 `mapgrid.js` 仍要求它。
 
 - Steam 网络不可达时 backend 会卡在 `Connecting to Steam Web API`，不监听 21025；`mods/no-steam-api.cjs`（仓库 `scripts/pserver-mods/no-steam-api.cjs`）让 Steam 初始化立即返回，token/password 鉴权仍由 `screepsmod-auth` 提供。需要 Steam 登录时移除该 mod。
 
@@ -100,11 +104,11 @@ node -e "require('isolated-vm'); require('@screeps/driver'); console.log('ok')"
 先找到父进程组并整组结束（Node 26 进程 `comm` 为 `node-MainThread`；不要用 `pkill node`）：
 
 ```bash
-pid=$(pgrep -f "^node node_modules/.bin/screeps start$" | head -1)
+pid=$(pgrep -f "^node node_modules/@screeps/launcher/bin/screeps.js start$" | head -1)
 if [ -n "$pid" ]; then pgid=$(ps -o pgid= -p "$pid" | tr -d ' '); kill -TERM -- -"$pgid"; sleep 2; kill -KILL -- -"$pgid" 2>/dev/null || true; fi
 cd /root/screeps-world-server
 export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use >/dev/null
-(setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &)
+(setsid nohup node node_modules/@screeps/launcher/bin/screeps.js start > start.log 2>&1 < /dev/null &)
 ```
 
 日志：
@@ -120,19 +124,19 @@ tail -f logs/engine_main.log
 
 ```json
 {
-  "mods": ["node_modules/screepsmod-auth", "node_modules/screepsmod-admin-utils", "mods/no-steam-api.cjs"],
+  "mods": ["node_modules/screepsmod-auth", "node_modules/screepsmod-admin-utils", "mods/no-steam-api.cjs", "mods/engine-443-driver-compat.cjs"],
   "bots": {
     "simplebot": "node_modules/@screeps/simplebot/src"
   }
 }
 ```
 
-只写包名会被 `path.resolve` 解析成项目根下的错误路径。`mods/no-steam-api.cjs` 从 `scripts/pserver-mods/no-steam-api.cjs` 复制到私服 `mods/` 目录；它只跳过 Steam Web API 方法拉取，不影响 `screepsmod-auth` 的 token/password 鉴权。
+只写包名会被 `path.resolve` 解析成项目根下的错误路径。`mods/no-steam-api.cjs` 从 `scripts/pserver-mods/no-steam-api.cjs` 复制到私服 `mods/` 目录；它只跳过 Steam Web API 方法拉取，不影响 `screepsmod-auth` 的 token/password 鉴权。`mods/engine-443-driver-compat.cjs` 从 `scripts/pserver-mods/engine-443-driver-compat.cjs` 复制，为 engine 4.4.3 补齐公开 driver 5.3.0 缺失的 `driver.terminalNodes`、`driver.getTerminalGrid`、`getInterRoom()` 第 6 项与 `runtimeData.terminalConnectivity`，并把每 tick 起始的终端连通网格写入 env `terminalGrid`。
 
 ### 持久 API token
 
 ```bash
-node node_modules/.bin/screeps cli
+node node_modules/@screeps/launcher/bin/screeps.js cli
 ```
 
 CLI 内执行：
@@ -182,7 +186,7 @@ cp db.json db.json.bak-$(date +%Y%m%d-%H%M%S)
 
 ### staging 状态注入
 
-命令清单来自 `node node_modules/.bin/screeps cli` 内 `help()` 与 `help(object)` 的真实输出。顶层只有 `storage`、`map`、`bots`、`strongholds`、`system` 五个对象，外加 `help()` / `print(value)`。
+命令清单来自 `node node_modules/@screeps/launcher/bin/screeps.js cli` 内 `help()` 与 `help(object)` 的真实输出。顶层只有 `storage`、`map`、`bots`、`strongholds`、`system` 五个对象，外加 `help()` / `print(value)`。
 
 | 对象          | 命令                                                     | 说明                                                                                         |
 | ------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
@@ -356,9 +360,10 @@ storage.db["rooms.objects"]
 ssh root@100.98.76.83
 cd /root/screeps-world-server
 export NVM_DIR=/root/.nvm; . "$NVM_DIR/nvm.sh"; nvm use
-pkill -f "node_modules/.bin/screeps start"
+pid=$(pgrep -f "^node node_modules/@screeps/launcher/bin/screeps.js start$" | head -1)
+if [ -n "$pid" ]; then pgid=$(ps -o pgid= -p "$pid" | tr -d ' '); kill -TERM -- -"$pgid"; sleep 2; kill -KILL -- -"$pgid" 2>/dev/null || true; fi
 cp db.json.bak-2026-12-01 db.json
-setsid nohup node node_modules/.bin/screeps start > start.log 2>&1 < /dev/null &
+setsid nohup node node_modules/@screeps/launcher/bin/screeps.js start > start.log 2>&1 < /dev/null &
 ```
 
 验证点：进程存活；`Game.time` 继续前进；`W9N9` controller 回到 level 2；tower 查询为空；Memory 中 creep 仍存在。注意该备份早于 CPU=20 设置，恢复后 MichaelBot 的 CPU 会回到 100，且会丢失备份之后的代码/世界改动；需要时重新执行 CPU 设置。优先使用注入前的新备份 `db.json.bak-pre-tower-2026-12-01`，它才对应“只回滚 tower 注入”的基线。
@@ -416,12 +421,13 @@ npm 11 默认不执行 install scripts，容易造成“安装成功但原生模
 
 ```bash
 npm install-scripts ls
-npm install-scripts approve --allow-scripts-pin screeps@4.3.4 isolated-vm@7.0.3
-npm rebuild screeps isolated-vm @screeps/driver
-node -e "require('isolated-vm'); require('@screeps/driver')"
+npm install-scripts approve --allow-scripts-pin @screeps/driver@5.3.0 isolated-vm@7.0.3
+npm rebuild isolated-vm @screeps/driver
+(cd node_modules/@screeps/driver && npm run build)
+node -e "require('isolated-vm'); require('@screeps/driver'); require('@screeps/engine/dist/terminal-network')"
 ```
 
-`package.json` 的 `overrides` 必须包含 `isolated-vm: "7.0.3"` 与 `nan: "2.30.0"`；缺少任一会导致 `isolated-vm` 或 `@screeps/driver/native` 编译失败。先诊断再重试，不要反复 `npm install` 空转。
+`package.json` 的 `overrides` 必须包含 `isolated-vm: "7.0.3"` 与 `nan: "2.30.0"`；缺少任一会导致 `isolated-vm` 或 `@screeps/driver/native` 编译失败。移除 `screeps` 元包后，`@screeps/driver/build` 不会自动生成，必须手动执行 `npm run build`；`@screeps/pathfinding` 仍是 driver 的运行时依赖。先诊断再重试，不要反复 `npm install` 空转。
 
 ## 回归清单
 
@@ -471,13 +477,13 @@ bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
 
 ```bash
 # 进程、Node 版本、启动时长
-ssh root@100.98.76.83 'export NVM_DIR=/root/.nvm; . "$NVM_DIR/nvm.sh"; nvm use >/dev/null; pgrep -af "screeps start"; node -v'
+ssh root@100.98.76.83 'export NVM_DIR=/root/.nvm; . "$NVM_DIR/nvm.sh"; nvm use >/dev/null; pgrep -af "@screeps/launcher/bin/screeps.js start"; node -v'
 
 # 引擎日志最后 200 行是否异常
 ssh root@100.98.76.83 'tail -n 200 /root/screeps-world-server/logs/engine_main.log | grep -inE "error|exception|uncaught|CPU limit"'
 
 # 当前 tick duration（CLI 只监听 localhost:21026；输出 > 100）
-ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nvm; . "$NVM_DIR/nvm.sh"; nvm use >/dev/null; { printf "system.getTickDuration()\n"; sleep 2; } | timeout 5 node node_modules/.bin/screeps cli 2>/dev/null | grep -E "^> [0-9]+" | tail -1'
+ssh root@100.98.76.83 'cd /root/screeps-world-server && export NVM_DIR=/root/.nvm; . "$NVM_DIR/nvm.sh"; nvm use >/dev/null; { printf "system.getTickDuration()\n"; sleep 2; } | timeout 5 node node_modules/@screeps/launcher/bin/screeps.js cli 2>/dev/null | grep -E "^> [0-9]+" | tail -1'
 ```
 
 Memory 接口的 `data` 可能是 `gz:<base64>`。手工解码：
@@ -657,7 +663,7 @@ API 中 `$` 前缀的分支名映射到 `activeWorld: true` 的代码记录。`p
 
 ### 7. 私有服与 MMO 的差异
 
-私有服 4.3.4（engine 4.3.4/common 2.16.0）新于此前但落后于公开服新引擎：公开服有 `terminalNode`、`pvpDamage` 等新特性，私有服 4.3.4 只把 `terminalNode` 作为惰性数据保存；私有服也没有市场、power、shard、portal、nuke 和真实入侵者，CPU/tick 可任意改。`Game.creeps` 是否包含孵化中 creep 也不同。完整对比、同脚本一致性验证与地图导入限制见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
+私有服 4.4.3（engine 4.4.3 / common 2.17.0）已支持 `terminalNode`、终端节点修复/重生与终端连通网格（`driver` 缺失接口由 `mods/engine-443-driver-compat.cjs` 补齐），并包含 `pvpDamage` 等更新；市场、power、shard、portal、nuke 和真实入侵者仍不模拟，CPU/tick 可任意改。`Game.creeps` 是否包含孵化中 creep 仍与 MMO 不同。完整对比与地图导入限制见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
 
 ### 8. 先诊断再重试
 

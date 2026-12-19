@@ -40,7 +40,7 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 - 全局 `_` 是 lodash 3.10.1，不要按 lodash 4 的 API 写。
 - 每个 tick 都会执行 `loop`；一个未捕获异常会让该 tick 剩余逻辑全部跳过。
 - CPU 与 Memory 都是稀缺资源；避免每 tick 重复 `room.find`、全量遍历 `Game.creeps`。
-- 公开 MMO 的 `Game.creeps` 不包含正在孵化中的 creep；私有服 4.3.4 会把孵化中的 creep 放进 `Game.creeps`。`Game.spawns` 名称全局唯一，不可假设为 `Spawn1`。
+- 公开 MMO 的 `Game.creeps` 不包含正在孵化中的 creep；私有服 4.4.3 会把孵化中的 creep 放进 `Game.creeps`。`Game.spawns` 名称全局唯一，不可假设为 `Spawn1`。
 
 ## 代码约定
 
@@ -56,10 +56,11 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 
 ## 环境陷阱
 
-- 私有服使用 Node 26（`.nvmrc` = `26`）。Node 26 需要 `isolated-vm@7.0.3` 与 `nan@2.30.0`；私有服 `package.json` 通过 `overrides` 固定，`screeps` 为 `4.3.4`（engine 4.3.4 / common 2.16.0）。
-- npm 11 默认阻止 install scripts。安装或升级依赖后先跑 `npm install-scripts ls`，确认 `isolated-vm`/`@screeps/driver`/`screeps` 没有被跳过；需要时 `npm install-scripts approve --allow-scripts-pin <pkg>` 再 `npm rebuild`。
-- 私有服 `mods.json` 写 `node_modules/screepsmod-auth` 这类路径，不能只写包名；`mods/no-steam-api.cjs` 用于在 Steam 网络不可达时跳过 Steam API 初始化（token/password 鉴权仍由 `screepsmod-auth` 提供）。
-- 私有服 staging 用 LokiJS 单文件 `db.json`：`env.data["memory:<userId>"]` 存 Memory，`activeRooms` 必须在导入后预置同步房间，`terrainData` 是全部 `rooms.terrain` 的 deflate+base64 缓存，删除会导致引擎循环报错。
+- 私有服使用 Node 26（`.nvmrc` = `26`），直接逐包安装 `@screeps/engine@4.4.3`、`@screeps/common@2.17.0`、`@screeps/backend@3.3.3`、`@screeps/driver@5.3.0`、`@screeps/launcher@4.2.1`、`@screeps/storage@5.1.4`、`@screeps/pathfinding@0.4.17`，不使用 `screeps` 元包；启动命令是 `node node_modules/@screeps/launcher/bin/screeps.js start`。Node 26 需要 `isolated-vm@7.0.3` 与 `nan@2.30.0`，私有服 `package.json` 通过 `overrides` 固定。
+- 去掉 `screeps` 元包后没有 postinstall 自动构建 driver runtime：安装后在 `node_modules/@screeps/driver` 执行 `npm run build` 生成 `build/runtime.bundle.js` 和 `runtime.snapshot.bin`；`@screeps/pathfinding` 是 driver 的 `mapgrid.js` 运行时依赖，不能省。
+- npm 11 默认阻止 install scripts。安装或升级依赖后先跑 `npm install-scripts ls`，确认 `isolated-vm`/`@screeps/driver` 没有被跳过；需要时 `npm install-scripts approve --allow-scripts-pin <pkg>` 再 `npm rebuild`。
+- 私有服 `mods.json` 写 `node_modules/screepsmod-auth` 这类路径，不能只写包名；`mods/no-steam-api.cjs` 用于在 Steam 网络不可达时跳过 Steam API 初始化（token/password 鉴权仍由 `screepsmod-auth` 提供）；`mods/engine-443-driver-compat.cjs` 为 engine 4.4.3 补齐公开 driver 5.3.0 缺失的 terminalNode 接口（详见 `docs/ENGINE-COMPARISON.md`）。
+- 私有服 staging 用 LokiJS 单文件 `db.json`：`env.data["memory:<userId>"]` 存 Memory，`activeRooms` 必须在导入后预置同步房间，`terrainData` 是全部 `rooms.terrain` 的 deflate+base64 缓存，删除会导致引擎循环报错；`terminalGrid` 是 4.4.3 兼容 mod 写入的终端连通网格，导入时清掉。
 - 私有服原生 token 是 60 秒会话 token。长期自动化使用 `screepsmod-auth` 的持久 token（`auth.createAuthToken`），已写入本地 `screeps.json`。
 - `$activeWorld` 是私有服 API 的特殊分支名，指向 `activeWorld: true` 的那份代码。
 - 私有服 tick 用 `system.setTickDuration(ms)` 调整；`setTickRate` 已弃用。

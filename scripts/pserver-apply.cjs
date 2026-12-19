@@ -187,6 +187,7 @@ async function main() {
   envData.accessibleRooms = JSON.stringify([...new Set([...oldAccessible, ...roomNames, ...terrainRooms])].sort());
   envData.terrainData = zlib.deflateSync(Buffer.from(JSON.stringify(terrainCol.find({})))).toString("base64");
   envData.roomStatusData = JSON.stringify({ novice: {}, respawn: {}, closed: {} });
+  delete envData.terminalGrid;
   for (const key of Object.keys(envData)) {
     if (/^(?:roomVisual|roomHistory|mapView|roomEventLog|scrScriptCachedData):/.test(key)) {
       delete envData[key];
