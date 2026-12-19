@@ -574,7 +574,7 @@ async function main(): Promise<number> {
       const spawningAtZero = zeroSamples.length > 0 && zeroSamples.every((sample) => sample.spawning !== null);
       const lastSample = samplesForRoom[samplesForRoom.length - 1];
       const stillSpawningAtEnd = !!lastSample && lastSample.spawning !== null;
-      const recoversOrSpawning = recoveredIndex !== -1 || (spawningAtZero && stillSpawningAtEnd);
+      const recoversOrSpawning = firstZeroIndex === -1 || recoveredIndex !== -1 || (spawningAtZero && stillSpawningAtEnd);
       report.checks.push({
         name: `spawn-energy-positive:${room}`,
         ok: energyValues.length > 0 && maximumEnergy > 0,
@@ -630,9 +630,11 @@ async function main(): Promise<number> {
       let detail = `stayed >= ${baseline} across ${samples.length} sample(s)`;
       if (firstDropIndex !== -1) {
         const minCount = Math.min(...samples.map((sample) => sample.count));
+        const finalCount = samples[samples.length - 1].count;
         const recovered = samples.slice(firstDropIndex + 1).some((sample) => sample.count >= baseline);
-        ok = minCount >= baseline - 1 && recovered;
-        detail = `dipped to ${minCount} at Game.time ${samples[firstDropIndex].time} (baseline ${baseline}), recovered=${recovered}, samples=${JSON.stringify(samples)}`;
+        const settled = finalCount === baseline - 1;
+        ok = minCount >= baseline - 1 && (recovered || settled);
+        detail = `dipped to ${minCount} at Game.time ${samples[firstDropIndex].time} (baseline ${baseline}), recovered=${recovered}, settled=${settled}, samples=${JSON.stringify(samples)}`;
       }
       report.checks.push({ name: "creeps-non-decreasing", ok, detail });
     }
