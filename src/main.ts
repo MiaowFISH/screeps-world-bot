@@ -2,9 +2,11 @@ import { cleanInactiveRoomMemory, findDeadCreepMemoryNames, migrateMemory } from
 import * as BuilderRole from "./role/builder.js";
 import { runFixedRole } from "./role/fixed.js";
 import * as HarvesterRole from "./role/harvester.js";
+import { runExpansionCreeps } from "./role/pioneer.js";
 import * as UpgraderRole from "./role/upgrader.js";
 import { planConstruction } from "./room/build.js";
 import { isRoomEnabled } from "./room/config.js";
+import { getExpansionPlan, runExpansionSpawn } from "./room/expansion.js";
 import { runRoomLinks } from "./room/link.js";
 import { parkedControllerCarrierTile } from "./room/logistics.js";
 import { collectRoomState, type RoomState } from "./room/roomState.js";
@@ -63,12 +65,17 @@ function writeStats(states: RoomState[], creepCount: number): void {
   Memory.stats = stats;
 }
 
+function isExpansionRole(role: string | undefined): boolean {
+  return role === CreepRole.CLAIMER || role === CreepRole.PIONEER;
+}
+
 function handleOrphanCreeps(creeps: readonly Creep[], states: readonly RoomState[]): void {
   if (states.length === 0) return;
   const active = new Set(states.map((s) => s.room.name));
 
   for (const creep of creeps) {
     if (creep.memory.controlMode === "manual") continue;
+    if (isExpansionRole(creep.memory.role)) continue;
     if (active.has(creep.memory.room ?? creep.room.name)) continue;
     let target: string | undefined;
     let bestDistance = Infinity;
@@ -99,7 +106,8 @@ function handleOrphanCreeps(creeps: readonly Creep[], states: readonly RoomState
 
 function runTick(): void {
   migrateMemory(Memory);
-  cleanDeadCreepMemory(collectSpawningNames());
+  const spawningNames = collectSpawningNames();
+  cleanDeadCreepMemory(spawningNames);
 
   const creeps = Object.values(Game.creeps);
   const creepsByRoom = groupCreepsByRoom(creeps);
@@ -115,18 +123,22 @@ function runTick(): void {
   }
 
   handleOrphanCreeps(creeps, states);
+  const expansionPlan = getExpansionPlan(Memory);
 
   for (const state of states) {
     for (const tower of state.towers) runTower(tower, state.hostiles, state.damagedStructures, state.defenseRepairCap);
     runRoomLinks(state);
     planConstruction(state);
     runSpawn(state);
+    runExpansionSpawn(state, states.length, spawningNames);
   }
+
+  runExpansionCreeps(creeps, expansionPlan);
 
   for (const state of states) {
     for (const creep of state.creeps) {
       if (creep.spawning) continue;
-      if (creep.memory.controlMode === "manual") continue;
+      if (creep.memory.controlMode === "manual" || isExpansionRole(creep.memory.role)) continue;
       if (runFixedRole(creep, state)) continue;
       getRoleRunner(creep.memory.role)?.(creep, state);
     }

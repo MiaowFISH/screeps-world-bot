@@ -73,6 +73,8 @@ export interface RoomBlueprint {
   mineral?: MineralAnchor;
   /** 房间 Lab 坐标清单（前两座为输入 Lab，其余为输出 Lab）。 */
   labs?: readonly Coord[];
+  /** 可选：占领后自动清障时需要保留的 constructedWall 坐标白名单（未设时不主动清理蓝图外旧墙）。 */
+  protectedWalls?: readonly Coord[];
   /** 按 RCL 升序排列的增量阶段，每阶段都是上一状态的增量。 */
   stages: readonly StageDelta[];
 }

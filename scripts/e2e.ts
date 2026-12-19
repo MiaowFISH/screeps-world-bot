@@ -5,7 +5,7 @@ import { isRecord } from "./guards.ts";
 import { loadDestination, uploadCode, type ScreepsConfig } from "./push.ts";
 import { errorMessage, getGameTime, getMemory, getRoomObjects, requestJson, type MemoryLike, type RoomObject } from "./screeps-api.ts";
 
-const ALLOWED_ROLES = ["Harvester", "Builder", "Upgrader", "Carrier", "Supplier", "Worker"];
+const ALLOWED_ROLES = ["Harvester", "Builder", "Upgrader", "Carrier", "Supplier", "Worker", "Claimer", "Pioneer"];
 const ALLOWED_ROLE_SET = new Set(ALLOWED_ROLES);
 const BODY_PART_COST: Readonly<Record<string, number>> = {
   tough: 10,

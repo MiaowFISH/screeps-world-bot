@@ -1,4 +1,5 @@
 import { E27S57_BLUEPRINT } from "./E27S57/index.js";
+import { E28S55_BLUEPRINT } from "./E28S55/index.js";
 import { E28S57_BLUEPRINT } from "./E28S57/index.js";
 import { compileBlueprint, type RoomBlueprint } from "./types.js";
 
@@ -8,6 +9,7 @@ export type { BuildItem, CompiledBlueprint, MineAnchor, MineJob, RoomBlueprint, 
 export const ROOM_BLUEPRINTS: Readonly<Record<string, RoomBlueprint>> = {
   E28S57: E28S57_BLUEPRINT,
   E27S57: E27S57_BLUEPRINT,
+  E28S55: E28S55_BLUEPRINT,
 };
 
 const EMPTY_ROADS: ReadonlySet<string> = new Set();

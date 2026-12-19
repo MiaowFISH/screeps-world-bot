@@ -11,6 +11,7 @@ export interface RoomState {
   creeps: Creep[];
   sources: Source[];
   structures: AnyOwnedStructure[];
+  allStructures?: AnyStructure[];
   constructionSites: ConstructionSite[];
   hostiles: Creep[];
   spawns: StructureSpawn[];
@@ -162,6 +163,7 @@ export function collectRoomState(room: Room, creeps: Creep[]): RoomState {
     creeps,
     sources,
     structures,
+    allStructures,
     constructionSites,
     hostiles,
     spawns,

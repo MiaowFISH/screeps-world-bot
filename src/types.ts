@@ -18,8 +18,15 @@ declare global {
     enabled?: boolean;
   }
 
+  interface ExpansionConfig {
+    enabled?: boolean;
+    fromRoom?: string;
+    targetRoom?: string;
+  }
+
   interface MemoryConfig {
     rooms?: Record<string, RoomConfig>;
+    expansion?: ExpansionConfig;
   }
 
   interface MovementStats {
@@ -82,6 +89,10 @@ declare global {
     energyWaitTicks?: number;
     filling?: boolean;
     builderStation?: { x: number; y: number };
+    /** 跨房开拓目标房间（Claimer / Pioneer 使用）。 */
+    targetRoom?: string;
+    /** 开拓先锋岗位：west/east 负责各自矿点铺路与建箱，builder 负责中央箱、Spawn 与冲级。 */
+    pioneerSlot?: "west" | "east" | "builder";
     stuck?: StuckMemory;
   }
 }
@@ -93,4 +104,6 @@ export enum CreepRole {
   HARVESTER = "Harvester",
   CARRIER = "Carrier",
   SUPPLIER = "Supplier",
+  CLAIMER = "Claimer",
+  PIONEER = "Pioneer",
 }

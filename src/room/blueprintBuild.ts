@@ -15,12 +15,41 @@ export function blocksBlueprintConstruction(planned: BuildableStructureConstant,
   return existing !== STRUCTURE_RAMPART || !owned;
 }
 
+/**
+ * 筛选占领后需要自动清理的遗留建筑：
+ * 仅对配置了 protectedWalls 白名单的蓝图生效，清除全部非己方遗留建筑（不含 Controller）
+ * 以及不在白名单内的内部挡路 constructedWall，永久保护字符画、装饰墙与保留外防线。
+ */
+export function findForeignStructuresToClear(allStructures: readonly AnyStructure[], blueprint: RoomBlueprint): AnyStructure[] {
+  if (!blueprint.protectedWalls) return [];
+  const protectedWallKeys = new Set(blueprint.protectedWalls.map(coordKey));
+  return allStructures.filter((structure) => {
+    if (structure.structureType === STRUCTURE_CONTROLLER) return false;
+    if ("my" in structure && structure.my === false) return true;
+    if (structure.structureType === STRUCTURE_WALL && !protectedWallKeys.has(coordKey(structure.pos))) return true;
+    return false;
+  });
+}
+
 /** 统一增量蓝图施工：每房每 tick 最多执行一个建造或退役动作，完工后签名短路跳过全量扫描。 */
 export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): void {
-  const { room, structures, containers, roads, constructionSites, hostiles } = state;
+  const { room, structures, allStructures, containers, roads, constructionSites, hostiles } = state;
   const rcl = room.controller?.level ?? 0;
   // 固定蓝图优先于 manualLayout，仅无蓝图房间受 manualLayout 约束。
   if (!room.controller?.my || hostiles.length > 0 || rcl <= 0) return;
+
+  if (blueprint.protectedWalls && allStructures) {
+    const stale = findForeignStructuresToClear(allStructures, blueprint);
+    if (stale.length > 0) {
+      let cleared = 0;
+      for (const structure of stale) {
+        if (structure.destroy() === OK) cleared += 1;
+      }
+      if (cleared > 0) console.log(`[build] ${room.name} cleared ${cleared} foreign/obstructing structure(s)`);
+      idleSignatures.delete(room.name);
+      return;
+    }
+  }
 
   const compiled = compileBlueprint(blueprint, rcl);
   const retiredKeys = new Set(compiled.retired.map((r) => typedCoordKey(r.type, r)));
@@ -39,6 +68,9 @@ export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): v
     } else if (s.structureType === STRUCTURE_TOWER) {
       towerByKey.set(coordKey(s.pos), s);
     }
+  }
+  for (const s of allStructures ?? []) {
+    if (s.structureType === STRUCTURE_WALL) builtKeys.add(typedCoordKey(STRUCTURE_WALL, s.pos));
   }
   for (const c of containers) {
     builtKeys.add(typedCoordKey(STRUCTURE_CONTAINER, c.pos));
@@ -89,7 +121,10 @@ export function runBlueprintBuild(state: RoomState, blueprint: RoomBlueprint): v
       }
     }
     if (item.type === STRUCTURE_CONTAINER) {
-      if (mySites.some((s) => s.structureType === STRUCTURE_CONTAINER)) return;
+      if (mySites.some((s) => s.structureType === STRUCTURE_CONTAINER)) {
+        waitingGate = true;
+        continue;
+      }
       const maxContainers = CONTROLLER_STRUCTURES.container?.[rcl] ?? 5;
       if (containers.length >= maxContainers) {
         const retiredContainer = compiled.retired

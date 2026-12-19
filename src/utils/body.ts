@@ -79,7 +79,23 @@ export function getCarrierBody(carry: number, move: number, energy: number): Bod
   return [...repeat(CARRY, cargo), ...repeat(MOVE, parts - cargo)];
 }
 
+/** 跨房占领兵：默认 1C2M（700 能量，沼泽跨房更稳），预算 650 时回落 1C1M。 */
+export function getClaimerBody(energy: number): BodyPartConstant[] {
+  if (energy >= 700) return [CLAIM, MOVE, MOVE];
+  if (energy >= 650) return [CLAIM, MOVE];
+  return [];
+}
+
+/** 跨房开拓先锋：按 1W1C2M（250 能量/组，平地满载满速、沼泽可通行）在预算内配至多 maxUnits 组（默认 5W5C10M = 1250）。 */
+export function getPioneerBody(energy: number, maxUnits = 5): BodyPartConstant[] {
+  const units = Math.min(maxUnits, Math.floor(energy / 250));
+  if (units <= 0) return [];
+  return [...repeat(WORK, units), ...repeat(CARRY, units), ...repeat(MOVE, units * 2)];
+}
+
 export function getCreepBody(role: CreepRole, energy: number): BodyPartConstant[] {
+  if (role === CreepRole.CLAIMER) return getClaimerBody(energy);
+  if (role === CreepRole.PIONEER) return getPioneerBody(energy);
   if (role === CreepRole.CARRIER) return getCarrierBody(energy >= 600 ? 8 : 7, 4, energy);
   if (energy >= FULL_BODY_ENERGY) return [...FULL_BODY];
   if (energy >= 550) return [...repeat(WORK, 3), ...repeat(CARRY, 2), ...repeat(MOVE, 3)];
