@@ -1,11 +1,11 @@
 import { blueprintRoadKeys, MINE_JOBS, type MineJob, type UpgradeJob } from "../blueprints/index.js";
-import { LOOSE_ENERGY_PICKUP_RANGE, TOWER_ENERGY_PRIORITY_THRESHOLD } from "../room/energy.js";
+import { LOOSE_ENERGY_PICKUP_RANGE, MIN_PICKUP_ENERGY, TOWER_ENERGY_PRIORITY_THRESHOLD } from "../room/energy.js";
 import { isUnderSpecCarrier, refillAmount, TOWER_CARRIER_HUB_RESERVE, type LogisticsState } from "../room/logistics.js";
 import type { RoomState } from "../room/roomState.js";
 import { pickSupplySpot } from "../room/stations.js";
 import { CreepRole } from "../types.js";
 import { coordKey, sameCoord, type Coord } from "../utils/coord.js";
-import { moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
+import { measureCreepPathSteps, moveCreepTo, parkCreepOffRoad } from "../utils/path.js";
 import { deliverEnergy, findEnergyTarget } from "./energy.js";
 
 const HUB_RESERVE = 200;
@@ -21,13 +21,24 @@ const LAB_MINERAL_TARGET = 2000;
 const LAB_OUTPUT_COLLECT_MIN = 200;
 const CONTROLLER_LINK_REFILL_THRESHOLD = 400;
 const MINERAL_CARRIER_MIN_LOAD = 200;
+const LOOSE_SWEEP_MIN_ENERGY = 200;
+const MINE_BOX_SWEEP_THRESHOLD = 1600;
+
+interface LooseCargoOptions {
+  maxSteps?: number;
+  energyOnly?: boolean;
+  minEnergy?: number;
+}
 
 function park(creep: Creep, state: RoomState, avoidCoords: readonly Coord[] = []): void {
   parkCreepOffRoad(creep, blueprintRoadKeys(state.room.name, state.room.controller?.level ?? 8), avoidCoords);
 }
 
 function moveToTile(creep: Creep, tile: Coord): boolean {
-  if (sameCoord(creep.pos, tile)) return true;
+  if (sameCoord(creep.pos, tile)) {
+    delete creep.memory.stuck;
+    return true;
+  }
   moveCreepTo(creep, new RoomPosition(tile.x, tile.y, creep.room.name), { range: 0 });
   return false;
 }
@@ -83,30 +94,53 @@ function fillProduction(creep: Creep, state: RoomState): boolean {
   return deliverEnergy(creep, state, (t) => t.structureType === STRUCTURE_SPAWN || t.structureType === STRUCTURE_EXTENSION);
 }
 
-function collectLooseCargo(creep: Creep, state: RoomState, logistics: LogisticsState, rangeLimit = Infinity, energyOnly = false): boolean {
+function collectLooseCargo(creep: Creep, state: RoomState, logistics: LogisticsState, options: LooseCargoOptions = {}): boolean {
   const free = creep.store.getFreeCapacity();
   if (free <= 0) return false;
+  const maxSteps = options.maxSteps ?? Infinity;
+  const energyOnly = options.energyOnly ?? false;
+  const minEnergy = options.minEnergy ?? MIN_PICKUP_ENERGY;
   const warehouse = logistics.storage ?? state.room.terminal;
-  const candidates: Array<{ target: Resource | Tombstone; resource: ResourceConstant; amount: number; range: number }> = [];
+  const candidates: Array<{ target: Resource | Tombstone; resource: ResourceConstant; amount: number; steps: number; near: boolean }> = [];
 
   for (const drop of state.droppedResources ?? state.droppedEnergy) {
-    const range = creep.pos.getRangeTo(drop);
-    if (drop.amount <= 0 || logistics.looseClaims.has(drop.id) || range > rangeLimit) continue;
-    if (drop.resourceType !== RESOURCE_ENERGY && (energyOnly || !warehouse?.store.getFreeCapacity(drop.resourceType))) continue;
-    candidates.push({ target: drop, resource: drop.resourceType, amount: Math.min(drop.amount, free), range });
+    if (drop.amount <= 0 || logistics.looseClaims.has(drop.id)) continue;
+    const isEnergy = drop.resourceType === RESOURCE_ENERGY;
+    if (isEnergy && drop.amount < minEnergy) continue;
+    if (!isEnergy && (energyOnly || (warehouse?.store.getFreeCapacity(drop.resourceType) ?? 0) <= 0)) continue;
+    const steps = measureCreepPathSteps(creep, drop, { range: 1, maxSteps });
+    if (steps === undefined || drop.amount <= steps) continue;
+    candidates.push({
+      target: drop,
+      resource: drop.resourceType,
+      amount: Math.min(drop.amount, free),
+      steps,
+      near: steps === 0,
+    });
   }
   for (const tomb of state.tombstones) {
-    const range = creep.pos.getRangeTo(tomb);
-    if (logistics.looseClaims.has(tomb.id) || range > rangeLimit || (range > 1 && tomb.ticksToDecay < range)) continue;
-    const resource =
-      tomb.store[RESOURCE_ENERGY] > 0
-        ? RESOURCE_ENERGY
-        : (Object.keys(tomb.store) as ResourceConstant[]).find((t) => !energyOnly && tomb.store[t] > 0 && (warehouse?.store.getFreeCapacity(t) ?? 0) > 0);
-    if (resource) candidates.push({ target: tomb, resource, amount: Math.min(tomb.store[resource], free), range });
+    if (logistics.looseClaims.has(tomb.id)) continue;
+    const energy = tomb.store[RESOURCE_ENERGY] ?? 0;
+    const mineral = energyOnly
+      ? undefined
+      : (Object.keys(tomb.store) as ResourceConstant[]).find(
+          (t) => t !== RESOURCE_ENERGY && tomb.store[t] > 0 && (warehouse?.store.getFreeCapacity(t) ?? 0) > 0,
+        );
+    const resource = energy >= minEnergy ? RESOURCE_ENERGY : mineral;
+    if (!resource) continue;
+    const steps = measureCreepPathSteps(creep, tomb, { range: 1, maxSteps });
+    if (steps === undefined || (steps > 0 && tomb.ticksToDecay <= steps)) continue;
+    candidates.push({
+      target: tomb,
+      resource,
+      amount: Math.min(tomb.store[resource], free),
+      steps,
+      near: steps === 0,
+    });
   }
 
-  for (const { target, resource, amount, range } of candidates.sort((a, b) => a.range - b.range)) {
-    const res = range > 1 ? moveCreepTo(creep, target, { range: 1 }) : "store" in target ? creep.withdraw(target, resource, amount) : creep.pickup(target);
+  for (const { target, resource, amount, near } of candidates.sort((a, b) => a.steps - b.steps || b.amount - a.amount)) {
+    const res = !near ? moveCreepTo(creep, target, { range: 1 }) : "store" in target ? creep.withdraw(target, resource, amount) : creep.pickup(target);
     if (res === OK || res === ERR_TIRED) {
       logistics.looseClaims.add(target.id);
       return true;
@@ -331,7 +365,8 @@ function runHubCarrier(creep: Creep, state: RoomState, logistics: LogisticsState
     return;
   }
 
-  if (collectLooseCargo(creep, state, logistics, LOOSE_ENERGY_PICKUP_RANGE, false)) return;
+  if (collectLooseCargo(creep, state, logistics, { maxSteps: LOOSE_ENERGY_PICKUP_RANGE, minEnergy: MIN_PICKUP_ENERGY })) return;
+  if (state.hostiles.length === 0 && collectLooseCargo(creep, state, logistics, { minEnergy: LOOSE_SWEEP_MIN_ENERGY })) return;
   if (blueprint.hubWait) moveToTile(creep, blueprint.hubWait);
   else park(creep, state);
 }
@@ -422,11 +457,28 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
 
   delete creep.memory.logisticsCargoMine;
   if (unloadMinerals(creep, state, logistics)) return;
-  if (!logistics.separateHubCarrier && collectLooseCargo(creep, state, logistics, LOOSE_ENERGY_PICKUP_RANGE, needsProd)) return;
+  if (
+    !logistics.separateHubCarrier &&
+    collectLooseCargo(creep, state, logistics, { maxSteps: LOOSE_ENERGY_PICKUP_RANGE, energyOnly: needsProd, minEnergy: MIN_PICKUP_ENERGY })
+  ) {
+    delete creep.memory.logisticsMine;
+    return;
+  }
+
+  const maxMineStock = MINE_JOBS.reduce((max, job) => Math.max(max, mines[job]?.box.store[RESOURCE_ENERGY] ?? 0), 0);
+  if (
+    !logistics.separateHubCarrier &&
+    state.hostiles.length === 0 &&
+    !needsHubService &&
+    maxMineStock < MINE_BOX_SWEEP_THRESHOLD &&
+    collectLooseCargo(creep, state, logistics, { minEnergy: LOOSE_SWEEP_MIN_ENERGY })
+  ) {
+    delete creep.memory.logisticsMine;
+    return;
+  }
 
   const capacity = creep.store.getFreeCapacity(RESOURCE_ENERGY);
   if (!logistics.separateHubCarrier && needsHubService) {
-    const maxMineStock = MINE_JOBS.reduce((max, job) => Math.max(max, mines[job]?.box.store[RESOURCE_ENERGY] ?? 0), 0);
     if (maxMineStock < capacity) {
       delete creep.memory.logisticsMine;
       if (storage && storage.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, storage, logistics, 0);
@@ -461,7 +513,7 @@ function runMineCarrier(creep: Creep, state: RoomState, logistics: LogisticsStat
       if (storage && storage.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, storage, logistics, 0);
       if (hub && hub.store[RESOURCE_ENERGY] > 0) return void withdrawDepot(creep, hub, logistics, 0);
     }
-    if (!logistics.separateHubCarrier && collectLooseCargo(creep, state, logistics)) return;
+    if (!logistics.separateHubCarrier && state.hostiles.length === 0 && collectLooseCargo(creep, state, logistics, { minEnergy: MIN_PICKUP_ENERGY })) return;
     return park(creep, state);
   }
   creep.memory.logisticsMine = mineJob;
@@ -487,7 +539,14 @@ function runControllerCarrier(creep: Creep, state: RoomState, logistics: Logisti
   const emergency = !logistics.separateHubCarrier && state.room.energyAvailable < (state.spawnReserve ?? 300) && !logistics.workers.has("mine-carrier");
   if (!logistics.controllerNeedsDelivery && !emergency) {
     if (!logistics.separateHubCarrier && state.room.energyAvailable < state.room.energyCapacityAvailable && cargo > 0 && fillProduction(creep, state)) return;
-    if (!logistics.separateHubCarrier && cargo === 0 && collectLooseCargo(creep, state, logistics)) return;
+    if (
+      !logistics.separateHubCarrier &&
+      cargo === 0 &&
+      state.hostiles.length === 0 &&
+      collectLooseCargo(creep, state, logistics, { minEnergy: MIN_PICKUP_ENERGY })
+    ) {
+      return;
+    }
     if (logistics.centerLink && logistics.controllerLink) return retireFixedCreep(creep, state, logistics);
     return park(creep, state);
   }
@@ -530,7 +589,13 @@ function runControllerCarrier(creep: Creep, state: RoomState, logistics: Logisti
   if (storage && storage.store[RESOURCE_ENERGY] > (logistics.separateHubCarrier ? HUB_SURPLUS : 0)) {
     return void withdrawDepot(creep, storage, logistics, logistics.separateHubCarrier ? HUB_SURPLUS : 0);
   }
-  if (!logistics.separateHubCarrier && collectLooseCargo(creep, state, logistics, Infinity, true)) return;
+  if (
+    !logistics.separateHubCarrier &&
+    state.hostiles.length === 0 &&
+    collectLooseCargo(creep, state, logistics, { energyOnly: true, minEnergy: MIN_PICKUP_ENERGY })
+  ) {
+    return;
+  }
   park(creep, state);
 }
 

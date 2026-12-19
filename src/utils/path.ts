@@ -351,7 +351,10 @@ export function parkCreepOffRoad(creep: Creep, plannedRoads: ReadonlySet<string>
   const roads = findBuiltRoadKeys(creep.room);
   const cur = coordKey(creep.pos);
   const nearAvoid = (x: number, y: number): boolean => avoidCoords.some((c) => Math.max(Math.abs(x - c.x), Math.abs(y - c.y)) <= 1);
-  if (!roads.has(cur) && !plannedRoads.has(cur) && !nearAvoid(creep.pos.x, creep.pos.y)) return;
+  if (!roads.has(cur) && !plannedRoads.has(cur) && !nearAvoid(creep.pos.x, creep.pos.y)) {
+    delete creep.memory.stuck;
+    return;
+  }
 
   const { moveParts, nonMoveParts } = countBodyParts(creep.body);
   const matrix = buildTrafficMatrix(creep, buildMovementMatrix(creep.room, moveParts, nonMoveParts));
@@ -381,6 +384,32 @@ function detourMovement(creep: Creep, goal: RoomPosition, range: number, matrix:
     return creep.move(creep.pos.getDirectionTo(path[1]));
   }
   return tryEscape(creep, stuck, goal, tm) ?? ERR_NO_PATH;
+}
+
+/**
+ * 计算 creep 沿房间静态阻挡走到 target 指定 range 内的步行步数；
+ * 不可达或超过 maxSteps 时返回 undefined。与 moveCreepTo 共用底图矩阵与当 tick 路径缓存。
+ */
+export function measureCreepPathSteps(
+  creep: Creep,
+  target: RoomObject | RoomPosition,
+  options: { range?: number; maxSteps?: number } = {},
+): number | undefined {
+  const range = options.range ?? 1;
+  const goal = "pos" in target ? target.pos : target;
+  if (goal.roomName !== creep.room.name) return undefined;
+  const directRange = creep.pos.getRangeTo(goal);
+  if (directRange <= range) return 0;
+  const maxSteps = options.maxSteps ?? Infinity;
+  if (directRange - range > maxSteps) return undefined;
+
+  const { moveParts, nonMoveParts } = countBodyParts(creep.body);
+  const matrix = buildMovementMatrix(creep.room, moveParts, nonMoveParts);
+  const goalKey = `${creep.room.name}:${goal.x},${goal.y}`;
+  const path = findReusablePath(creep, goalKey, range, matrix) ?? findMovementPath(creep, goal, range, matrix, false);
+  if (!path) return undefined;
+  const steps = path.length - 1;
+  return steps <= maxSteps ? steps : undefined;
 }
 
 export function moveCreepTo(creep: Creep, target: RoomObject | RoomPosition, options: MoveOptions = {}): ScreepsReturnCode {
