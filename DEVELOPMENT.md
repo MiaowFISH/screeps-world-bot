@@ -3,7 +3,7 @@
 ## 环境
 
 - 本地：Bun（脚本用 Bun 运行）
-- 私有服：Node.js 26 LTS（当前 v26.13.1，`.nvmrc` = `26`），逐包安装 `@screeps/engine@4.4.3` / `@screeps/common@2.17.0` / `@screeps/backend@3.3.3` / `@screeps/driver@5.3.0` / `@screeps/launcher@4.2.1` / `@screeps/storage@5.1.4` / `@screeps/pathfinding@0.4.17`（不安装 `screeps` 元包）
+- 私有服：Node.js 26 LTS（本地默认目录 `server/`，当前 v26.15.0；远端可选 `pserver-remote`，当前 v26.13.1；`.nvmrc` = `26`），逐包安装 `@screeps/engine@4.4.3` / `@screeps/common@2.17.0` / `@screeps/backend@3.3.3` / `@screeps/driver@5.3.0` / `@screeps/launcher@4.2.1` / `@screeps/storage@5.1.4` / `@screeps/pathfinding@0.4.17`（不安装 `screeps` 元包）
 - 公开世界：由 `screeps.com` 托管；官方已更新至 Node.js v26，服务端引擎支持 `terminalNode`、`pvpDamage` 等特性（详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)）
 - 未特别指定环境时，房间数据和线上行为默认按公开世界 MMO 处理；私有服只用于明确指定的 staging 与回归。
 
@@ -40,8 +40,11 @@ bun run stage:sync -- --ticks 60
 
 - 构建当前代码；
 - 从公开服拉取 owned rooms（默认全部，可用 `--room` 指定）的 `/api/game/time`、`room-terrain?encoded=1`、`room-objects`、`user/memory`，保存到 `.cache/staging/`；
-- 停私服（匹配 `node_modules/@screeps/launcher/bin/screeps.js start`）、备份 `db.json` 为 `db.json.bak-pre-stage-<timestamp>`，把快照文件 `scp` 到私服后用 `scripts/pserver-apply.cjs`（LokiJS）覆盖私服 staging：清掉旧对象与 `terminalGrid` 缓存，写入公开服对象（保留 `_id`/状态，owner 映射到 `pserver.username`）、地形、Memory、`gameTime` 对齐快照 tick，重建 `terrainData` 并把同步房间写入 `activeRooms`，把本地 `dist/main.cjs` 写入 `activeWorld` 代码记录；
-- 用 Node 26 执行 `node node_modules/@screeps/launcher/bin/screeps.js start` 重启私服并等待 `--ticks` 个 100ms 快速 tick，输出 `Game.time`、Memory 版本/角色/CPU/房间状态摘要，并校验 `$activeWorld` 与本地构建一致。
+- 默认目标为本地 `server/`（`screeps.json` 的 `pserver` 主机为回环地址时自动启用；也可传 `--local`，或 `--server-dir` 指定目录）：停本地私服（匹配 `node_modules/@screeps/launcher/bin/screeps.js start` 的 launcher 及其子进程）、备份 `server/db.json` 为 `server/db.json.bak-pre-stage-<timestamp>`，把 `scripts/pserver-apply.cjs` 复制到 `server/.staging-apply.cjs` 并用快照 JSON 经 stdin 调用 Node 26 执行（LokiJS），结束后清理临时 helper；远端可选路径仍走 SSH/scp；
+- 应用内容：清掉旧对象与 `terminalGrid` 缓存，写入公开服对象（保留 `_id`/状态，owner 映射到目标用户名）、地形、Memory、`gameTime` 对齐快照 tick，重建 `terrainData` 并把同步房间写入 `activeRooms`，把本地 `dist/main.cjs` 写入 `activeWorld` 代码记录；
+- 用 Node 26 启动 `node node_modules/@screeps/launcher/bin/screeps.js start` 重启私服并等待 `--ticks` 个 100ms 快速 tick，输出 `Game.time`、Memory 版本/角色/CPU/房间状态摘要，并校验 `$activeWorld` 与本地构建一致。
+
+同步会在停服前拉取第三方对象 owner 的公开 profile，并检查私服是否存在 ID 或名称冲突。导入时为该真实 owner 建立无认证的离线用户记录，保留原 owner ID、结构归属与 `my` 判断；若 profile 不可读或发生冲突，会在停服前退出。扩张场景需要把出生房、目标房及所有途经房间都重复传给 `--room`，这样地图对象与地形会一起进入 staging。
 
 3. 断言 E2E：
 
@@ -52,14 +55,39 @@ bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
 E2E 会重新 build 并上传 `$activeWorld`，轮询 60 tick 并检查：时间推进、`Memory.version`、`Memory.stats`、每房 Harvester 岗位、角色合法、spawn 能量正且归零后恢复（窗口内未采到 0 视为通过）、房间能量正且归零后恢复、至少一只 creep 达到 800 能量 / 12 部件身体、creep 总数稳定（允许换班重叠结束或死亡→补孵造成的 1 只下降，保持在基线 -1 以内）。详见 [e2e 验收](#e2e-验收)。4. 观察日志确认无异常：
 
 ```bash
-ssh root@100.98.76.83 'tail -n 100 /root/screeps-world-server/logs/engine_main.log; tail -n 60 /root/screeps-world-server/logs/engine_processor1.log'
+tail -n 100 server/logs/engine_main.log
+tail -n 60 server/logs/engine_processor1.log
 ```
 
-`logs/backend.log` 里 GET `/api/game/time` 的 `ERR_HTTP_HEADERS_SENT` 是已知重复路由噪音，不代表 loop 异常。5. 根据观察调整代码。只改代码时直接重跑 `bun run e2e --dest pserver ...` 即可在同一个 staging 快照上迭代；需要刷新公开服状态时再跑 `bun run stage:sync`。6. 确认无误后，**由用户手动执行** `bun run push:default` 推送公开服。自动化不得调用 `push:default`，也不得把 `e2e --dest default` 当作发布步骤。7. 恢复私服旧世界：按 `stage:sync` 输出的 `backupFile` 执行 `cp <backupFile> /root/screeps-world-server/db.json`，再重启私服。
+远端私服可用 `ssh root@100.98.76.83 'tail -n 100 /root/screeps-world-server/logs/engine_main.log'`。
+
+`logs/backend.log` 里 GET `/api/game/time` 的 `ERR_HTTP_HEADERS_SENT` 是已知重复路由噪音，不代表 loop 异常。5. 根据观察调整代码。只改代码时直接重跑 `bun run e2e --dest pserver ...` 即可在同一个 staging 快照上迭代；需要刷新公开服状态时再跑 `bun run stage:sync`。6. 确认无误后，**由用户手动执行** `bun run push:default` 推送公开服。自动化不得调用 `push:default`，也不得把 `e2e --dest default` 当作发布步骤。7. 恢复私服旧世界：按 `stage:sync` 输出的 `backupFile` 执行 `cp <backupFile> server/db.json`（本地）或 `cp <backupFile> /root/screeps-world-server/db.json`（远端），再重启私服。
 
 限制：私有服 engine 4.4.3 / common 2.17.0 原生支持 `terminalNode`、终端节点重生/修复与终端连通网格，兼容 mod 补齐了公开 `@screeps/driver@5.3.0` 缺失的驱动接口；市场、power、shard、nuke 等 MMO 独有能力仍无法在私有服验证。详见 [docs/ENGINE-COMPARISON.md](docs/ENGINE-COMPARISON.md)。
 
 ## 私有服运维
+
+### 本地私有服（默认）
+
+本地完整环境位于 `server/`，`screeps.json` 的 `pserver` 指向 `http://127.0.0.1:21025`，本地 token、用户名和密码在 `server/.local-auth.json`，`db.json`、`assets/`、`logs/` 均在 `server/` 内。
+
+`bun run stage:sync` 会自动停服、备份、覆盖快照并重启本地私服；手动启动：
+
+```bash
+cd server
+node node_modules/@screeps/launcher/bin/screeps.js start
+```
+
+CLI：
+
+```bash
+cd server
+node node_modules/@screeps/launcher/bin/screeps.js cli
+```
+
+本地日志位于 `server/logs/`。`stage:sync` 输出里的 `backupFile` 形如 `server/db.json.bak-pre-stage-<timestamp>`，恢复时执行 `cp <backupFile> server/db.json` 并重启本地私服。
+
+### 远端私有服（pserver-remote，可选）
 
 SSH：
 
@@ -174,9 +202,11 @@ storage.db.users.findOne({ username: "MichaelBot" }).then(print);
 
 ### staging 备份
 
-`bun run stage:sync` 停服后自动备份为 `db.json.bak-pre-stage-<timestamp>` 并打印 `backupFile`；恢复时 `cp <backupFile> db.json` 后重启。手工改 staging 参数前另行备份：
+`bun run stage:sync` 停服后自动备份为 `<serverDir>/db.json.bak-pre-stage-<timestamp>` 并打印 `backupFile`；本地恢复时执行 `cp <backupFile> server/db.json`（报告末尾会打印具体命令）后重启本地私服，远端恢复则替换为 `/root/screeps-world-server/db.json`。手工改 staging 参数前另行备份：
 
 ```bash
+cp server/db.json server/db.json.bak-$(date +%Y%m%d-%H%M%S)   # 本地
+# 远端：
 ssh root@100.98.76.83
 cd /root/screeps-world-server
 cp db.json db.json.bak-$(date +%Y%m%d-%H%M%S)
@@ -435,9 +465,9 @@ node -e "require('isolated-vm'); require('@screeps/driver'); require('@screeps/e
 
 1. `bun run test`
 2. `bun run build`
-3. `bun run stage:sync -- --ticks 60`（拉公开服 owned rooms 状态与 Memory 覆盖私服，部署当前构建并观察快速 tick）
+3. `bun run stage:sync -- --ticks 60`（拉公开服 owned rooms 状态与 Memory 覆盖本地 `server/`，部署当前构建并观察快速 tick；远端用 `--dest pserver-remote --ssh root@100.98.76.83 --server-dir /root/screeps-world-server`）
 4. `bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57`（断言 Memory/角色/能量/身体/creep 稳定）
-5. 检查 `logs/engine_main.log`、`logs/engine_processor*.log`、`logs/engine_runner*.log` 无异常；`logs/backend.log` 的 `/api/game/time` `ERR_HTTP_HEADERS_SENT` 是已知重复路由噪音
+5. 检查 `server/logs/engine_main.log`、`server/logs/engine_processor*.log`、`server/logs/engine_runner*.log` 无异常；`server/logs/backend.log` 的 `/api/game/time` `ERR_HTTP_HEADERS_SENT` 是已知重复路由噪音
 6. 检查：spawn 是否继续出 creep、CPU 是否在限定内、角色数量是否合理、Memory.stats 是否更新
 7. 确认无误后要求用户手动执行 `bun run push:default`；自动化不得推送公开服
 

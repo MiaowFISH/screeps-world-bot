@@ -40,7 +40,7 @@ bun run stage:sync -- --ticks 60
 bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57
 ```
 
-`stage:sync` 拉取公开服 owned rooms 的地形、房间对象与 Memory 覆盖私有服对应房间，保留状态与绝对 tick，部署当前构建并用私有服 100ms tick 观察；`e2e` 断言时间推进、Memory、角色、spawn/房间能量、800 能量/12 部件身体与 creep 数量稳定。确认后由用户手动执行 `bun run push-default`。
+`stage:sync` 默认操作本地 `server/` 私有服：拉取公开服 owned rooms 的地形、房间对象与 Memory 覆盖本地对应房间，保留状态与绝对 tick，部署当前构建并用私有服 100ms tick 观察；`e2e` 断言时间推进、Memory、角色、spawn/房间能量、800 能量/12 部件身体与 creep 数量稳定。需要远端私服验证时使用 `--dest pserver-remote --ssh root@100.98.76.83 --server-dir /root/screeps-world-server`。确认后由用户手动执行 `bun run push-default`。
 
 ## 检查
 

@@ -61,6 +61,13 @@ function validateSnapshot(snapshot) {
   if (typeof snapshot.code !== "string" || !snapshot.code) fail("snapshot.code missing");
   if (!snapshot.memory || typeof snapshot.memory !== "object") fail("snapshot.memory missing");
   if (!Array.isArray(snapshot.rooms) || snapshot.rooms.length === 0) fail("snapshot.rooms empty");
+  if (snapshot.externalUsers !== undefined && !Array.isArray(snapshot.externalUsers)) fail("snapshot.externalUsers must be an array");
+  for (const user of snapshot.externalUsers || []) {
+    if (!user || typeof user.id !== "string" || typeof user.username !== "string") fail("invalid external user entry");
+    if (!user.badge || typeof user.badge !== "object" || typeof user.gcl !== "number" || !Number.isFinite(user.gcl)) {
+      fail(`invalid external user profile: ${user.id}`);
+    }
+  }
   for (const room of snapshot.rooms) {
     if (!room || typeof room.room !== "string" || !room.room) fail("invalid room entry");
     if (typeof room.terrain !== "string" || !/^[0-3]{2500}$/.test(room.terrain)) fail(`invalid terrain for ${room.room}`);
@@ -89,9 +96,41 @@ async function main() {
   if (sourceUserId !== targetUserId) mappedOwners.set(sourceUserId, targetUserId);
 
   const now = Date.now();
+  for (const external of snapshot.externalUsers || []) {
+    if (external.id === sourceUserId || external.id === targetUserId) continue;
+    const existingById = users.findOne({ _id: external.id });
+    if (existingById) {
+      if (existingById.usernameLower !== external.username.toLowerCase()) {
+        fail(`external owner id ${external.id} already belongs to ${existingById.username}`);
+      }
+      continue;
+    }
+    const existingByName = users.findOne({ usernameLower: external.username.toLowerCase() });
+    if (existingByName) {
+      fail(`external owner name ${external.username} already belongs to id ${existingByName._id}`);
+    }
+    users.insert({
+      _id: external.id,
+      username: external.username,
+      usernameLower: external.username.toLowerCase(),
+      badge: external.badge,
+      gcl: external.gcl,
+      active: 0,
+      bot: "",
+      cpu: 0,
+      cpuAvailable: 0,
+      lastNotifyDate: 0,
+      lastUsedCpu: 0,
+      lastUsedDirtyTime: 0,
+      registeredDate: new Date(now).toISOString(),
+      rooms: [],
+    });
+  }
+
   const roomNames = snapshot.rooms.map((room) => room.room).sort();
   const objectCounts = {};
   const unknownUsers = new Set();
+  const externalUserIds = new Set((snapshot.externalUsers || []).map((user) => user.id));
 
   const objects = collection(db, "rooms.objects");
   objects.clear();
@@ -112,7 +151,7 @@ async function main() {
       if (doc.reservation && typeof doc.reservation === "object" && mappedOwners.has(doc.reservation.user)) {
         doc.reservation = { ...doc.reservation, user: mappedOwners.get(doc.reservation.user) };
       }
-      if (typeof doc.user === "string" && !NPC_USER_IDS.has(doc.user) && doc.user !== targetUserId) {
+      if (typeof doc.user === "string" && !NPC_USER_IDS.has(doc.user) && doc.user !== targetUserId && !externalUserIds.has(doc.user)) {
         unknownUsers.add(doc.user);
       }
       delete doc.$loki;

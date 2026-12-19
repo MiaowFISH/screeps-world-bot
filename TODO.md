@@ -29,6 +29,7 @@
 
 ## 已完成
 
+- [x] 本地私有服与验证链路（2026-12-20）：在 `server/` 配置完整私有服（Node 26.15.0、engine 4.4.3、mods、初始世界、持久 token，MichaelBot CPU 20 / tickRate 100ms）；`screeps.json` 的 `pserver` 指向 `127.0.0.1:21025`，远端保留为 `pserver-remote`；`scripts/stage-sync.ts` 支持回环地址自动本地模式（停服、备份、LokiJS 应用、启动均为本地执行），`bun run stage:sync -- --ticks 60` 与 `bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57` 本地复测全部 PASS。
 - [x] 私有服升级 engine 4.4.3（2026-12-19）：逐包安装 `@screeps/engine@4.4.3` / `@screeps/common@2.17.0` / `@screeps/backend@3.3.3` / `@screeps/driver@5.3.0` / `@screeps/launcher@4.2.1` / `@screeps/storage@5.1.4` / `@screeps/pathfinding@0.4.17`，移除 `screeps` 元包并改用 `node node_modules/@screeps/launcher/bin/screeps.js start`；手动构建 driver runtime；新增 `mods/engine-443-driver-compat.cjs` 补齐 4.4.3 的 `terminalNodes`/`getTerminalGrid`/`terminalConnectivity`；`stage:sync` 改为 scp 快照文件并清理 `terminalGrid`；E2E 断言适配未采到 0 与换班重叠；stage:sync、E2E、movement scenario 全部通过。
 - [x] 私有服升级 Node.js 26.13.1（`.nvmrc` = `26`），通过 `overrides` 固定 `isolated-vm@7.0.3`、`nan@2.30.0` 并重建原生模块；`mods/no-steam-api.cjs` 使 token/password 鉴权的私服在 Steam 网络不可达时正常监听 21025。
 - [x] 私有服 staging 同步：`scripts/screeps-api.ts`、`scripts/stage-sync.ts`、`scripts/pserver-apply.cjs`（LokiJS 停服备份改库）；公服 `E27S57`/`E28S57` 地形与房间对象 + Memory 导入私服，owner 映射 MichaelBot、`gameTime` 对齐快照 tick、重建 `terrainData`/`activeRooms`、写入 `activeWorld` 代码；100ms tick 下正常推进。

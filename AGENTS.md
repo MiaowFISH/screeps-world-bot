@@ -6,23 +6,23 @@
 
 Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild 打包为 CommonJS 单文件 `dist/main.cjs`，导出 `loop`。
 
-- 私有开发服：`100.98.76.83:21025`，SSH `root@100.98.76.83`，部署目录 `/root/screeps-world-server`
+- 私有开发服（默认验证目标）：本地 `server/`，地址 `http://127.0.0.1:21025`，配置在 `screeps.json` 的 `pserver`（与 `server/.local-auth.json` 对应）；远端旧服保留为 `pserver-remote`：`100.98.76.83:21025`，SSH `root@100.98.76.83`，部署目录 `/root/screeps-world-server`
 - 公开世界：`screeps.com`
 - 未特别说明时，房间、活动数据和线上行为默认指公开世界 MMO（`screeps.com`）；私有服需明确说明。
-- 本地包管理：Bun；服务器运行时：Node 26 LTS（`.nvmrc` = `26`，当前 v26.13.1）
+- 本地包管理：Bun；私有服运行时：Node 26 LTS（`.nvmrc` = `26`，本地当前 v26.15.0，远端 v26.13.1）
 
 ## 快速命令
 
-| 命令                   | 作用                                                                      |
-| ---------------------- | ------------------------------------------------------------------------- |
-| `bun run build`        | 类型检查 + 打包到 `dist/main.cjs`                                         |
-| `bun run test`         | Vitest 单测                                                               |
-| `bun run lint`         | oxlint                                                                    |
-| `bun run format:check` | oxfmt 检查                                                                |
-| `bun run push-pserver` | 构建并上传到私有服 `$activeWorld`                                         |
-| `bun run stage:sync`   | 拉取公开服房间状态与 Memory 覆盖私服 staging，并部署当前构建、观察快 tick |
-| `bun run e2e`          | 构建上传私有服并轮询断言 Memory/能量/身体状态（可重复 `--room`）          |
-| `bun run push-default` | 构建并上传到公开世界 `default`（确认 staging 后由用户手动执行）           |
+| 命令                   | 作用                                                                                                                  |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `bun run build`        | 类型检查 + 打包到 `dist/main.cjs`                                                                                     |
+| `bun run test`         | Vitest 单测                                                                                                           |
+| `bun run lint`         | oxlint                                                                                                                |
+| `bun run format:check` | oxfmt 检查                                                                                                            |
+| `bun run push-pserver` | 构建并上传到私有服 `$activeWorld`                                                                                     |
+| `bun run stage:sync`   | 拉取公开服房间状态与 Memory 覆盖本地 `server/` staging（`--dest pserver-remote` 可选远端），部署当前构建、观察快 tick |
+| `bun run e2e`          | 构建上传私有服并轮询断言 Memory/能量/身体状态（可重复 `--room`）                                                      |
+| `bun run push-default` | 构建并上传到公开世界 `default`（确认 staging 后由用户手动执行）                                                       |
 
 ## 目录职责
 
@@ -46,7 +46,7 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 
 - 新行为先有验证：纯逻辑写 Vitest；跨 tick 行为在私有服跑 scenario。
 - 扩展任何房间时，优先打通交通，再建设中央容器、Spawn 和后续设施。矿点 Worker 从各自矿点向中央铺路；矿路联通后固定采矿，由独立 Carrier 运输，中央容器交给母房 Builder 在道路完成后建设。
-- 推送公开服前先用 `bun run stage:sync` 拉取公开服对应房间的地图与 Memory 到私有服，跑 `bun run e2e --dest pserver --ticks 60 --room <room>...` 验证并观察；确认无误后要求用户手动执行 `bun run push:default`，自动化不得直接推送公开服。
+- 推送公开服前先用 `bun run stage:sync` 拉取公开服对应房间的地图与 Memory 到本地私有服 `server/`，跑 `bun run e2e --dest pserver --ticks 60 --room <room>...` 验证并观察；确认无误后要求用户手动执行 `bun run push:default`，自动化不得直接推送公开服。
 - Memory 字段先改 `src/types.ts`，再加逻辑。
 - 新增 role 时同时处理：body、spawn 配额、role 分发、Memory 字段。
 - 迁移或上线新计划时，先按岗位盘点在役 Creep；优先让合适的现役人员借调或接班，保留未交接的关键岗位，仍有缺口才孵化。
@@ -60,6 +60,7 @@ Screeps 持久世界 bot。TypeScript 源码在 `src/`，由 yakumo + esbuild �
 - 去掉 `screeps` 元包后没有 postinstall 自动构建 driver runtime：安装后在 `node_modules/@screeps/driver` 执行 `npm run build` 生成 `build/runtime.bundle.js` 和 `runtime.snapshot.bin`；`@screeps/pathfinding` 是 driver 的 `mapgrid.js` 运行时依赖，不能省。
 - npm 11 默认阻止 install scripts。安装或升级依赖后先跑 `npm install-scripts ls`，确认 `isolated-vm`/`@screeps/driver` 没有被跳过；需要时 `npm install-scripts approve --allow-scripts-pin <pkg>` 再 `npm rebuild`。
 - 私有服 `mods.json` 写 `node_modules/screepsmod-auth` 这类路径，不能只写包名；`mods/no-steam-api.cjs` 用于在 Steam 网络不可达时跳过 Steam API 初始化（token/password 鉴权仍由 `screepsmod-auth` 提供）；`mods/engine-443-driver-compat.cjs` 为 engine 4.4.3 补齐公开 driver 5.3.0 缺失的 terminalNode 接口（详见 `docs/ENGINE-COMPARISON.md`）。
+- 本地私有服完整目录在 `server/`（依赖、mods、`.screepsrc`、初始世界、`start.log` 与 `db.json` 均在内部），`screeps.json` 的 `pserver` 指向本地，远端旧配置保留为 `pserver-remote`；`stage:sync` 在目标主机为回环地址或传入 `--local` 时直接操作本地 `server/`，传入 `--ssh` 或非回环主机时走远端 SSH。
 - 私有服 staging 用 LokiJS 单文件 `db.json`：`env.data["memory:<userId>"]` 存 Memory，`activeRooms` 必须在导入后预置同步房间，`terrainData` 是全部 `rooms.terrain` 的 deflate+base64 缓存，删除会导致引擎循环报错；`terminalGrid` 是 4.4.3 兼容 mod 写入的终端连通网格，导入时清掉。
 - 私有服原生 token 是 60 秒会话 token。长期自动化使用 `screepsmod-auth` 的持久 token（`auth.createAuthToken`），已写入本地 `screeps.json`。
 - `$activeWorld` 是私有服 API 的特殊分支名，指向 `activeWorld: true` 的那份代码。

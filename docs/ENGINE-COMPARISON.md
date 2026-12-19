@@ -1,12 +1,12 @@
 # 公开服与私有服引擎对比
 
-观测时间：公开服 2026-12-17（shard3），私有服 2026-12-19。私有服 `100.98.76.83:21025` 运行 Node 26 + `@screeps/engine@4.4.3` / `@screeps/common@2.17.0`；不再安装 `screeps` 元包，直接逐包安装并以 `@screeps/launcher` 启动。
+观测时间：公开服 2026-12-17（shard3），私有服 2026-12-19 至 2026-12-20。默认私有服为本地 `server/`（`http://127.0.0.1:21025`，Node 26.15.0），远端旧服 `100.98.76.83:21025` 保留为 `pserver-remote`（Node 26.13.1）；两者均为 `@screeps/engine@4.4.3` / `@screeps/common@2.17.0`，不再安装 `screeps` 元包，直接逐包安装并以 `@screeps/launcher` 启动。
 
 ## 1. 运行时版本
 
 | 项目 | 公开服 MMO | 私有服（staging） |
 | --- | --- | --- |
-| Node.js | 26（官方已升级） | 26.13.1（nvm `.nvmrc` = `26`） |
+| Node.js | 26（官方已升级） | 本地 26.15.0、远端 26.13.1（`.nvmrc` = `26`） |
 | 启动包 | 官方闭源新版，`/api/version` 返回 `package: 251`、`protocol: 14` | `@screeps/launcher@4.2.1` 直接启动（`node node_modules/@screeps/launcher/bin/screeps.js start`） |
 | 游戏引擎 | 支持 `terminalNode`、终端连通、`pvpDamage` 等 | `@screeps/engine@4.4.3`、`@screeps/common@2.17.0` |
 | backend / driver | 官方实现 | `@screeps/backend@3.3.3`、`@screeps/driver@5.3.0` + `mods/engine-443-driver-compat.cjs` |
@@ -48,6 +48,11 @@ terminalNode 由 4.4.3 引擎在已处理的普通房间中自动重生（缺少
 - `test/scenarios/movement.cjs` 在 4.4.3 下的对向换位、堵塞、预留、地形场景全部通过。
 - 引擎日志 `engine_main.log`、`engine_processor*.log`、`engine_runner*.log` 未见异常；`logs/backend.log` 仅有上述时序噪音与 `simplebot` 警告。
 
+2026-12-20 本地 `server/` 复测（Node 26.15.0，`screeps.json` 的 `pserver` 指向 `127.0.0.1:21025`，`stage:sync` 自动进入本地模式）：
+
+- `bun run stage:sync -- --ticks 60`：PASS，导入 `E27S57` / `E28S57` 共 396 个对象（含 2 个 active terminalNode），`Game.time 84,968,079 -> 84,968,139 (+60)`，`Memory.version=4`，12 个 creep，两房 RCL6。
+- `bun run e2e --dest pserver --ticks 60 --room E27S57 --room E28S57`：PASS，`Game.time 84,968,243 -> 84,968,305 (+62)`，14 个 creep，时间推进、Memory、角色、能量、身体与数量稳定断言全部通过。
+
 差异带来的限制：
 
 - 涉及 `Game.creeps` 是否包含孵化中 creep 的边缘路径在两端行为不同，现有代码已显式处理；若后续代码直接用 `Game.creeps` 统计孵化中单位，两端会分叉。
@@ -61,14 +66,14 @@ terminalNode 由 4.4.3 引擎在已处理的普通房间中自动重生（缺少
 `bun run stage:sync` 的实际处理（`scripts/stage-sync.ts` + `scripts/pserver-apply.cjs`）：
 
 1. 从 MMO 读取 owned rooms（`/api/user/overview`）、`/api/game/time`、`/api/game/room-terrain?encoded=1`、`/api/game/room-objects`、`/api/user/memory`，保存快照到 `.cache/staging/`。
-2. 停私服前备份 `db.json` 为 `db.json.bak-pre-stage-<timestamp>`；将快照 JSON `scp` 到私服，用 `node .staging-apply.cjs < .staging-snapshot.json` 执行（避免经 SSH stdin 流式传输大 JSON），完成后清理临时文件。
+2. 本地默认目标（`server/`）：停本地私服后备份 `server/db.json` 为 `server/db.json.bak-pre-stage-<timestamp>`，把 `scripts/pserver-apply.cjs` 复制为 `server/.staging-apply.cjs`，用快照 JSON 经 stdin 调用 Node 26 执行，完成后删除 helper；远端目标仍通过 SSH/scp 传送 `.staging-apply.cjs` 与 `.staging-snapshot.json` 并清理临时文件。
 3. 通过 LokiJS 修改 `db.json`：
    - `rooms.objects` 清空并写入快照对象，保留对象 `_id` 与全部状态字段，把 MMO 归属用户映射到私有服目标用户（`pserver.username`），NPC id `2`/`3` 不变；`terminalNode` 随快照带入并在 4.4.3 中生效。
    - `rooms` / `rooms.terrain` 写入对应房间与 2500 字符地形；`env.data.gameTime` 对齐 MMO 快照 tick，使 `ageTime`、`downgradeTime`、`nextDecayTime`、`nextRegenerationTime` 等绝对时间字段继续有效。
    - `env.data["memory:<userId>"]` 写入 MMO Memory；`env.data.activeRooms` 预置同步房间，`env.data.terrainData` 由全部 `rooms.terrain` 重新压缩生成，`accessibleRooms` 并入新房间；清掉旧 `env.data.terminalGrid`。
    - `users.code` 中目标用户所有 `activeWorld: true` 记录的 `modules.main` 替换为本地构建并设置时间戳，确保重启后的第一个 tick 就运行候选代码。
    - 清理旧 `rooms.flags` / `rooms.intents` 与过期的 `roomVisual` / `roomHistory` / `mapView` / `roomEventLog` / `scrScriptCachedData` 键。
-4. 以 Node 26 执行 `node node_modules/@screeps/launcher/bin/screeps.js start` 重启私服，校验 `$activeWorld` 与本地 `dist/main.cjs` 一致，等待 `--ticks` 个快速 tick 并输出观察摘要。
+4. 以 Node 26 执行 `node node_modules/@screeps/launcher/bin/screeps.js start` 重启私服（本地直接启动，远端经 SSH + nvm），校验 `$activeWorld` 与本地 `dist/main.cjs` 一致，等待 `--ticks` 个快速 tick 并输出观察摘要。
 
 实测结果：`E27S57` 145 个对象 + `E28S57` 251 个对象，共 396 个对象（含 2 个 active terminalNode）、Memory 约 1.9 KB；私有服 Game.time 从 84,964,312 起正常推进，角色与房间状态与公服快照一致。
 
@@ -76,5 +81,5 @@ terminalNode 由 4.4.3 引擎在已处理的普通房间中自动重生（缺少
 
 - 只同步目标房间；不拉取其他玩家、市场、power、flags、邻房地形。当前 bot 只访问自身房间，若未来需要跨房寻路/扩张，需要扩展同步范围。
 - Memory 原样保留（包括 `probe`、`probe2` 等额外键）；`Memory.stats` 会在私有服下一 tick 被重写。
-- 复原私服旧世界：使用 `stage:sync` 输出的 `backupFile` 执行 `cp <backupFile> /root/screeps-world-server/db.json`，再用新 launcher 命令重启私服。
+- 复原私服旧世界：使用 `stage:sync` 输出的 `backupFile` 执行 `cp <backupFile> server/db.json`（本地）或 `cp <backupFile> /root/screeps-world-server/db.json`（远端），再用新 launcher 命令重启私服。
 - staging 只用于验证；确认后由用户手动执行 `bun run push:default`，自动化不推送公开服。

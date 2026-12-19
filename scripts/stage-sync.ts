@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { spawn, spawnSync } from "node:child_process";
+import { closeSync, copyFileSync, existsSync, openSync } from "node:fs";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +29,7 @@ interface StageOptions {
   pollMs: number;
   ssh: string;
   serverDir: string;
+  local: boolean;
   help: boolean;
 }
 
@@ -52,6 +54,7 @@ interface StageSnapshot {
   code: string;
   memory: MemoryLike;
   rooms: SnapshotRoom[];
+  externalUsers: Array<{ id: string; username: string; badge: Record<string, unknown>; gcl: number }>;
 }
 
 interface ApplySummary {
@@ -72,6 +75,7 @@ interface StageReport {
   ok: boolean;
   source: string;
   destination: string;
+  mode?: "local" | "remote";
   shard?: string;
   sourceUsername?: string;
   targetUsername?: string;
@@ -99,7 +103,9 @@ const USAGE = `Usage: bun scripts/stage-sync.ts [options]
 
 Builds the bot, pulls a public MMO world snapshot (terrain, room objects and
 Memory), replaces the private server's staging rooms, deploys the local build,
-restarts the private server on Node 26, and observes fast ticks.
+restarts the private server, and observes fast ticks. When the destination
+hostname is loopback or --local is passed, operates on the local server
+directory directly instead of SSH.
 
 Options:
   --source <name>      MMO destination in screeps.json (default: default)
@@ -108,8 +114,9 @@ Options:
   --shard <shard>      MMO shard (default: derived from world start room)
   --ticks <n>          Ticks to observe after restart (default: 60)
   --poll-ms <n>        Poll interval in milliseconds (default: 500)
-  --ssh <user@host>    SSH target for the private server (default: root@<dest host>)
-  --server-dir <dir>   Private-server directory (default: /root/screeps-world-server)
+  --local              Force the local private server directory
+  --ssh <user@host>    SSH target for a remote private server (default: root@<dest host>)
+  --server-dir <dir>   Private-server directory (default: server locally, /root/screeps-world-server remotely)
   --help, -h           Show this help
 
 The script never pushes to the public MMO. After staging verification passes,
@@ -123,7 +130,8 @@ function parseOptions(argv: string[]): StageOptions {
     ticks: 60,
     pollMs: 500,
     ssh: "",
-    serverDir: "/root/screeps-world-server",
+    serverDir: "",
+    local: false,
     help: false,
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -159,6 +167,9 @@ function parseOptions(argv: string[]): StageOptions {
         options.pollMs = value;
         break;
       }
+      case "--local":
+        options.local = true;
+        break;
       case "--ssh":
         options.ssh = next();
         break;
@@ -173,6 +184,7 @@ function parseOptions(argv: string[]): StageOptions {
         throw new Error(`Unknown argument: ${argument}`);
     }
   }
+  if (options.local && options.ssh) throw new Error("--local and --ssh cannot be combined");
   return options;
 }
 
@@ -186,12 +198,13 @@ function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function run(command: string, args: string[], options: { input?: string; encoding?: "utf8"; timeout?: number; maxBuffer?: number } = {}) {
+function run(command: string, args: string[], options: { input?: string; encoding?: "utf8"; timeout?: number; maxBuffer?: number; cwd?: string } = {}) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
     input: options.input,
     timeout: options.timeout ?? 120_000,
     maxBuffer: options.maxBuffer ?? 64 * 1024 * 1024,
+    cwd: options.cwd,
   });
   if (result.error) throw new Error(`Failed to run ${command}: ${result.error.message}`);
   return result;
@@ -214,13 +227,143 @@ function scpFile(sshTarget: string, localPath: string, remotePath: string): void
   }
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+}
+
+function displayPath(filePath: string): string {
+  const relative = path.relative(process.cwd(), filePath);
+  const display = relative && !relative.startsWith("..") && !path.isAbsolute(relative) ? relative : filePath;
+  return display.split(path.sep).join("/");
+}
+
+function resolveLocalNode(): string {
+  const binary = process.platform === "win32" ? "node.exe" : "node";
+  const result = run(binary, ["-v"], { timeout: 10_000 });
+  if (result.status !== 0) {
+    throw new Error(`Could not run local Node.js: ${(result.stderr || result.stdout || "").trim().slice(0, 500)}`);
+  }
+  const version = (result.stdout || "").trim();
+  if (!version.startsWith("v26.")) {
+    throw new Error(`Local private server requires Node.js 26, found ${version || "unknown"}`);
+  }
+  return binary;
+}
+
+function backupLocalDb(serverDir: string, stamp: string): string {
+  const source = path.join(serverDir, "db.json");
+  if (!existsSync(source)) throw new Error(`Local private-server database not found: ${source}`);
+  const base = path.join(serverDir, `db.json.bak-pre-stage-${stamp}`);
+  let target = base;
+  let suffix = 0;
+  while (existsSync(target)) {
+    suffix += 1;
+    target = `${base}.${suffix}`;
+  }
+  copyFileSync(source, target);
+  return target;
+}
+
+function listLocalProcesses(): Array<{ pid: number; ppid: number; args: string }> {
+  const result = run("ps", ["-eo", "pid=,ppid=,args="], { timeout: 15_000 });
+  if (result.status !== 0) {
+    throw new Error(`Could not list local processes: ${(result.stderr || result.stdout || "").trim().slice(0, 1000)}`);
+  }
+  return (result.stdout || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim().match(/^(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((match): match is RegExpMatchArray => match !== null)
+    .map((match) => ({ pid: Number(match[1]), ppid: Number(match[2]), args: match[3] }));
+}
+
+function stopLocalPserver(serverDir: string): void {
+  if (process.platform === "win32") {
+    const rootLiteral = serverDir.replace(/'/g, "''");
+    const script = `
+$root = [System.IO.Path]::GetFullPath('${rootLiteral}')
+$all = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'")
+$children = @($all | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+$targets = New-Object 'System.Collections.Generic.HashSet[int]'
+foreach ($child in $children) {
+  [void]$targets.Add([int]$child.ProcessId)
+  foreach ($parent in $all) {
+    if ([int]$parent.ProcessId -eq [int]$child.ParentProcessId -and $parent.CommandLine -like '*screeps.js start*') {
+      [void]$targets.Add([int]$parent.ProcessId)
+    }
+  }
+}
+if ($targets.Count -gt 0) {
+  Stop-Process -Id @($targets) -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 1200
+}
+$remaining = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf($root, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 })
+if ($remaining.Count -gt 0) {
+  Write-Output ("REMAINING " + (($remaining | ForEach-Object { $_.ProcessId }) -join ","))
+  exit 1
+}
+Write-Output "STOPPED"
+`;
+    const encoded = Buffer.from(script, "utf16le").toString("base64");
+    const result = run("pwsh", ["-NoProfile", "-EncodedCommand", encoded], { timeout: 30_000 });
+    if (result.status !== 0) {
+      throw new Error(`Failed to stop local private server: ${(result.stderr || result.stdout || "").trim().slice(0, 1000)}`);
+    }
+    return;
+  }
+
+  const collect = (): number[] => {
+    const rows = listLocalProcesses();
+    const pids = new Set<number>();
+    for (const row of rows) {
+      if (!row.args.includes(serverDir)) continue;
+      pids.add(row.pid);
+      for (const parent of rows) {
+        if (parent.pid === row.ppid && parent.args.includes("node_modules/@screeps/launcher/bin/screeps.js start")) {
+          pids.add(parent.pid);
+        }
+      }
+    }
+    return [...pids];
+  };
+  const initial = collect();
+  if (initial.length > 0) {
+    run("kill", ["-TERM", ...initial.map(String)], { timeout: 15_000 });
+    run("sleep", ["2"]);
+    const remaining = collect();
+    if (remaining.length > 0) {
+      run("kill", ["-KILL", ...remaining.map(String)], { timeout: 15_000 });
+      run("sleep", ["1"]);
+    }
+  }
+  const remaining = collect();
+  if (remaining.length > 0) {
+    throw new Error(`Local private server processes still running after stop: ${remaining.join(",")}`);
+  }
+}
+
+function startLocalPserver(nodeBinary: string, serverDir: string): void {
+  const logFd = openSync(path.join(serverDir, "start.log"), "w");
+  try {
+    const child = spawn(nodeBinary, ["node_modules/@screeps/launcher/bin/screeps.js", "start"], {
+      cwd: serverDir,
+      detached: true,
+      stdio: ["ignore", logFd, logFd],
+      windowsHide: true,
+    });
+    child.unref();
+  } finally {
+    closeSync(logFd);
+  }
+}
+
 function lastJsonLine(output: string): string {
   const lines = output
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter((line) => line.startsWith("{") && line.endsWith("}"));
   if (lines.length === 0) {
-    throw new Error(`Remote apply returned no JSON summary: ${output.slice(0, 1000)}`);
+    throw new Error(`Apply returned no JSON summary: ${output.slice(0, 1000)}`);
   }
   return lines[lines.length - 1];
 }
@@ -296,6 +439,40 @@ async function pullSnapshot(options: StageOptions, sourceConfig: ScreepsConfig, 
     process.stderr.write(`Pulled ${room}: ${objects.length} objects, terrain ${terrain.terrain.length} chars\n`);
   }
 
+  const externalOwnerIds = new Set<string>();
+  for (const room of snapshotRooms) {
+    for (const object of room.objects) {
+      const owner = object.user;
+      if (typeof owner !== "string" || owner === sourceMe._id || owner === "2" || owner === "3") continue;
+      externalOwnerIds.add(owner);
+    }
+  }
+  const externalUsers: StageSnapshot["externalUsers"] = [];
+  for (const id of externalOwnerIds) {
+    const payload = await requestJson<unknown>(sourceConfig, `api/user/find?id=${encodeURIComponent(id)}`);
+    if (!isRecord(payload) || !isRecord(payload.user) || payload.user._id !== id || typeof payload.user.username !== "string") {
+      throw new Error(`Could not resolve public owner ${id} to a user profile; private server remains untouched`);
+    }
+    const badge = isRecord(payload.user.badge) ? payload.user.badge : {};
+    const gcl = typeof payload.user.gcl === "number" && Number.isFinite(payload.user.gcl) ? payload.user.gcl : 1;
+    const localName = await requestJson<unknown>(destConfig, `api/user/find?username=${encodeURIComponent(payload.user.username)}`);
+    if (isRecord(localName) && isRecord(localName.user) && localName.user._id !== id) {
+      throw new Error(`Public owner ${payload.user.username} (${id}) conflicts with a different private-server user; private server remains untouched`);
+    }
+    const localId = await requestJson<unknown>(destConfig, `api/user/find?id=${encodeURIComponent(id)}`);
+    if (isRecord(localId) && isRecord(localId.user) && localId.user.username !== payload.user.username) {
+      throw new Error(`Private owner id ${id} has a different username; private server remains untouched`);
+    }
+    if (!isRecord(localName) || (!isRecord(localName.user) && localName.error !== "user not found")) {
+      throw new Error(`Could not verify private owner name ${payload.user.username}; private server remains untouched`);
+    }
+    if (!isRecord(localId) || (!isRecord(localId.user) && localId.error !== "user not found")) {
+      throw new Error(`Could not verify private owner id ${id}; private server remains untouched`);
+    }
+    externalUsers.push({ id, username: payload.user.username, badge, gcl });
+    process.stderr.write(`Pulled external owner ${payload.user.username} (${id})\n`);
+  }
+
   return {
     version: 1,
     fetchedAt: new Date().toISOString(),
@@ -311,6 +488,7 @@ async function pullSnapshot(options: StageOptions, sourceConfig: ScreepsConfig, 
     code,
     memory,
     rooms: snapshotRooms,
+    externalUsers,
   };
 }
 
@@ -378,8 +556,11 @@ async function main(): Promise<number> {
     const destConfig = await loadDestination(options.dest);
     if (!sourceConfig.token) throw new Error(`Source ${options.source} has no persistent token`);
     if (!destConfig.token) throw new Error(`Destination ${options.dest} has no persistent token`);
-    const sshTarget = options.ssh || `root@${destConfig.hostname}`;
-    options.ssh = sshTarget;
+    const local = options.local || (!options.ssh && isLoopbackHostname(destConfig.hostname));
+    const nodeBinary = local ? resolveLocalNode() : "";
+    options.serverDir = local ? path.resolve(options.serverDir || "server") : options.serverDir || "/root/screeps-world-server";
+    options.ssh = local ? "" : options.ssh || `root@${destConfig.hostname}`;
+    report.mode = local ? "local" : "remote";
     report.targetUsername = destConfig.username;
 
     report.stage = "build";
@@ -400,38 +581,65 @@ async function main(): Promise<number> {
     report.snapshotFile = snapshotFile;
 
     report.stage = "stop-pserver";
-    stopPserver(sshTarget);
+    if (local) stopLocalPserver(options.serverDir);
+    else stopPserver(options.ssh);
 
     report.stage = "backup-db";
     const backupStamp = startedAt.toISOString().replace(/[-:T]/g, "").slice(0, 14);
-    const backupFile = sshExec(
-      sshTarget,
-      `cd ${shQuote(options.serverDir)} && base=db.json.bak-pre-stage-${backupStamp}; target="$base"; i=0; while [ -e "$target" ]; do i=$((i+1)); target="$base.$i"; done; cp -p db.json "$target" && echo "$target"`,
-    ).trim();
-    report.backupFile = backupFile;
+    if (local) {
+      report.backupFile = displayPath(backupLocalDb(options.serverDir, backupStamp));
+    } else {
+      report.backupFile = sshExec(
+        options.ssh,
+        `cd ${shQuote(options.serverDir)} && base=db.json.bak-pre-stage-${backupStamp}; target="$base"; i=0; while [ -e "$target" ]; do i=$((i+1)); target="$base.$i"; done; cp -p db.json "$target" && echo "$target"`,
+      ).trim();
+    }
 
     report.stage = "apply-snapshot";
     const helperLocal = fileURLToPath(new URL("./pserver-apply.cjs", import.meta.url));
-    const helperRemote = `${options.serverDir}/.staging-apply.cjs`;
-    const snapshotRemote = `${options.serverDir}/.staging-snapshot.json`;
-    scpFile(sshTarget, helperLocal, helperRemote);
-    scpFile(sshTarget, snapshotFile, snapshotRemote);
-    const applyOutput = sshExec(
-      sshTarget,
-      `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null 2>&1 && node .staging-apply.cjs < .staging-snapshot.json; status=$?; rm -f .staging-apply.cjs .staging-snapshot.json; exit $status`,
-      undefined,
-      180_000,
-    );
-    const applySummary = JSON.parse(lastJsonLine(applyOutput)) as ApplySummary;
-    report.apply = applySummary;
+    if (local) {
+      const helperDest = path.join(options.serverDir, ".staging-apply.cjs");
+      copyFileSync(helperLocal, helperDest);
+      let applyOutput = "";
+      try {
+        const applyResult = run(nodeBinary, [".staging-apply.cjs"], {
+          cwd: options.serverDir,
+          input: await readFile(snapshotFile, "utf8"),
+          timeout: 180_000,
+        });
+        if (applyResult.status !== 0) {
+          throw new Error(`Local apply failed (exit ${applyResult.status}): ${(applyResult.stderr || applyResult.stdout || "").trim().slice(0, 2000)}`);
+        }
+        applyOutput = applyResult.stdout || "";
+      } finally {
+        await rm(helperDest, { force: true });
+      }
+      report.apply = JSON.parse(lastJsonLine(applyOutput)) as ApplySummary;
+    } else {
+      const helperRemote = `${options.serverDir}/.staging-apply.cjs`;
+      const snapshotRemote = `${options.serverDir}/.staging-snapshot.json`;
+      scpFile(options.ssh, helperLocal, helperRemote);
+      scpFile(options.ssh, snapshotFile, snapshotRemote);
+      const applyOutput = sshExec(
+        options.ssh,
+        `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null 2>&1 && node .staging-apply.cjs < .staging-snapshot.json; status=$?; rm -f .staging-apply.cjs .staging-snapshot.json; exit $status`,
+        undefined,
+        180_000,
+      );
+      report.apply = JSON.parse(lastJsonLine(applyOutput)) as ApplySummary;
+    }
 
     report.stage = "start-pserver";
-    sshExec(
-      sshTarget,
-      `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null && (setsid nohup node node_modules/@screeps/launcher/bin/screeps.js start > start.log 2>&1 < /dev/null &) ; echo STARTED`,
-      undefined,
-      20_000,
-    );
+    if (local) {
+      startLocalPserver(nodeBinary, options.serverDir);
+    } else {
+      sshExec(
+        options.ssh,
+        `cd ${shQuote(options.serverDir)} && export NVM_DIR=/root/.nvm && . "$NVM_DIR/nvm.sh" && nvm use 26 >/dev/null && (setsid nohup node node_modules/@screeps/launcher/bin/screeps.js start > start.log 2>&1 < /dev/null &) ; echo STARTED`,
+        undefined,
+        20_000,
+      );
+    }
     await waitForPserver(destConfig, options.dest);
 
     report.stage = "verify-active-code";
@@ -502,7 +710,8 @@ async function main(): Promise<number> {
   if (report.error) console.log(`  Error: ${report.error}`);
   if (report.next) console.log(`  Next: ${report.next}`);
   if (!report.ok && report.backupFile) {
-    console.log(`  Restore: cp ${report.backupFile} db.json && restart the private server`);
+    const restoreTarget = report.mode === "local" ? displayPath(path.join(options.serverDir, "db.json")) : "db.json";
+    console.log(`  Restore: cp ${report.backupFile} ${restoreTarget} && restart the private server`);
   }
   return report.ok ? 0 : 1;
 }

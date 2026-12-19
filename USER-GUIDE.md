@@ -24,7 +24,8 @@ cp screeps.sample.json screeps.json
 `screeps.json` 里每个 key 是一个上传目标，至少配置：
 
 - `default`：公开世界，填 token 和分支
-- `pserver`：私有服，填地址、token、用户名
+- `pserver`：本地私有服，默认 `http://127.0.0.1:21025`，token 与用户名在 `server/.local-auth.json`
+- `pserver-remote`：可选远端私有服 `100.98.76.83:21025`
 
 未特别说明环境时，房间和线上状态默认指 `default` 公开世界。私有服操作需明确指定 `pserver`。
 
@@ -58,12 +59,12 @@ bun run push-default
 - 私有服 Memory：
 
 ```bash
-curl -H "X-Token: <token>" http://100.98.76.83:21025/api/user/memory
+curl -H "X-Token: <token>" http://127.0.0.1:21025/api/user/memory
 ```
 
 返回的 `data` 是 `gz:` 前缀的 base64 gzip，解压后可读。
 
-- 私有服日志在服务器 `/root/screeps-world-server/logs/`。
+- 本地私有服日志在 `server/logs/`；远端私服日志在 `/root/screeps-world-server/logs/`。
 - MMO 用游戏内控制台或 Memory 查看。
 
 ## 手动控制 Creep
@@ -128,6 +129,21 @@ curl -X POST "https://screeps.com/api/user/console" \
 
 ## 私有服管理（管理员）
 
+### 本地私有服（默认）
+
+完整环境位于仓库 `server/` 目录，`screeps.json` 的 `pserver` 指向 `http://127.0.0.1:21025`，运行参数为 Node 26（当前 v26.15.0）、100ms tick、MichaelBot CPU 20；本地 token、用户名和密码在 `server/.local-auth.json`。
+
+启动：
+
+```bash
+cd server
+node node_modules/@screeps/launcher/bin/screeps.js start
+```
+
+`bun run stage:sync` 会自动完成停服、备份、应用快照和重启，日常无需手动启停。启动日志在 `server/start.log`，各进程日志在 `server/logs/`。
+
+### 远端私有服（pserver-remote，可选）
+
 SSH：
 
 ```bash
@@ -178,7 +194,7 @@ system.setTickDuration(1000);
 auth.createAuthToken("MichaelBot", "omp-dev");
 ```
 
-把返回的 token 写入本地 `screeps.json` 的 `pserver.token`。
+把返回的 token 写入本地 `screeps.json` 的对应目标（本地为 `pserver.token`，远端为 `pserver-remote.token`）。
 
 ## 常见问题
 
@@ -188,7 +204,7 @@ token 失效。私有服原生 token 只有 60 秒；确认使用的是 `auth.cr
 
 **服务器重启后 bot 不跑**
 
-先看 `/root/screeps-world-server/start.log` 和 `logs/backend.log`。常见原因是 Node 版本不是 26，或 Node 26 下 `isolated-vm`/`nan` 覆盖未生效、`@screeps/driver` 原生模块未重建、driver runtime（`build/runtime.bundle.js` 与 `runtime.snapshot.bin`）未手动构建，或 `mods/engine-443-driver-compat.cjs` 未放入 `mods.json`。
+先看本地 `server/start.log` 和 `server/logs/backend.log`（远端对应 `/root/screeps-world-server/start.log` 与 `logs/backend.log`）。常见原因是 Node 版本不是 26，或 Node 26 下 `isolated-vm`/`nan` 覆盖未生效、`@screeps/driver` 原生模块未重建、driver runtime（`build/runtime.bundle.js` 与 `runtime.snapshot.bin`）未手动构建，或 `mods/engine-443-driver-compat.cjs` 未放入 `mods.json`。
 
 **npm install 很慢但没报错**
 
