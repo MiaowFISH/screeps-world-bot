@@ -23,7 +23,7 @@ const MINERAL_ROAD: ReadonlyArray<readonly [number, number]> = [
   [4, 43],
 ];
 
-/** E28S57 RCL6 增量：退役内部双箱与 2 座中枢旧 Extension，补齐 40 Extension、Terminal、中央/控制器双 Link、氧气提取器与矿箱、3 座 Lab 反应起手阵及核心 Rampart。 */
+/** E28S57 RCL6 增量：退役内部双箱、2 座中枢旧 Extension 与东门旧墙 (37,37)，补齐 40 Extension、Terminal、中央/控制器双 Link、氧气提取器与矿箱、3 座 Lab 反应起手阵及核心/东门 Rampart。 */
 export const E28S57_RCL6: StageDelta = {
   rcl: 6,
   retire: [
@@ -32,6 +32,7 @@ export const E28S57_RCL6: StageDelta = {
       [28, 33],
       [29, 32],
     ]),
+    ...buildItems("constructedWall", [[37, 37]]),
   ],
   add: [
     // 先补 12 座紧贴现成道路的 Extension（补齐 40 座上限，同时置换 2 座旧中枢 Extension）。
@@ -60,6 +61,7 @@ export const E28S57_RCL6: StageDelta = {
       [28, 33],
       [29, 32],
       [28, 32],
+      [37, 37],
     ]),
   ],
 };

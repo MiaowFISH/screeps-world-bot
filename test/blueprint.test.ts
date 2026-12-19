@@ -38,6 +38,8 @@ describe("incremental room blueprints", () => {
     expect(rcl6.retired.some((r) => r.type === "container" && r.x === 30 && r.y === 31)).toBe(true);
     expect(rcl6.retired.some((r) => r.type === "extension" && r.x === 28 && r.y === 33)).toBe(true);
     expect(rcl6.retired.some((r) => r.type === "extension" && r.x === 29 && r.y === 32)).toBe(true);
+    expect(rcl6.retired.some((r) => r.type === "constructedWall" && r.x === 37 && r.y === 37)).toBe(true);
+    expect(rcl6.items.some((i) => i.type === "rampart" && i.x === 37 && i.y === 37)).toBe(true);
     expect(rcl6.items.some((i) => i.type === "container" && i.x === 3 && i.y === 42)).toBe(true);
     expect(rcl6.items.some((i) => i.type === "link" && i.x === 29 && i.y === 32)).toBe(true);
     expect(rcl6.items.some((i) => i.type === "link" && i.x === 24 && i.y === 14)).toBe(true);
@@ -234,6 +236,55 @@ describe("incremental room blueprints", () => {
 
       runBlueprintBuild(state, bp);
       expect(created.length).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("replaces retired E28S57 east wall at (37,37) with a passable rampart", () => {
+    const bp = getRoomBlueprint("E28S57")!;
+    const rcl6 = compileBlueprint(bp, 6);
+    const destroyWall = vi.fn<() => ScreepsReturnCode>(() => OK);
+    const eastWall = { structureType: STRUCTURE_WALL, pos: { x: 37, y: 37 }, destroy: destroyWall };
+    const built = rcl6.items
+      .filter((i) => i.type !== STRUCTURE_ROAD && i.type !== STRUCTURE_CONTAINER && !(i.type === STRUCTURE_RAMPART && i.x === 37 && i.y === 37))
+      .map((i) => ({ structureType: i.type, pos: { x: i.x, y: i.y }, my: true, isActive: () => true }));
+    const containers = rcl6.items.filter((i) => i.type === STRUCTURE_CONTAINER).map((i) => ({ structureType: STRUCTURE_CONTAINER, pos: { x: i.x, y: i.y } }));
+    const roads = rcl6.items.filter((i) => i.type === STRUCTURE_ROAD).map((i) => ({ pos: { x: i.x, y: i.y } }));
+    const allAtTile = [...built, eastWall];
+    const created: Array<{ x: number; y: number; type: BuildableStructureConstant }> = [];
+
+    const room = {
+      name: "E28S57",
+      controller: { my: true, level: 6 },
+      lookForAt: (_type: string, x: number, y: number) => allAtTile.filter((s) => s.pos.x === x && s.pos.y === y),
+      createConstructionSite: (x: number, y: number, type: BuildableStructureConstant) => {
+        created.push({ x, y, type });
+        return OK;
+      },
+    };
+    const state = {
+      room,
+      structures: built,
+      containers,
+      roads,
+      constructionSites: [],
+      hostiles: [],
+    } as unknown as RoomState;
+
+    resetBlueprintBuildCache();
+    vi.stubGlobal("CONTROLLER_STRUCTURES", { extension: { 6: 40 }, tower: { 6: 2 }, container: { 6: 5 } });
+    vi.stubGlobal("LOOK_STRUCTURES", "structure");
+    try {
+      // 第一 tick 拆除退役的 (37,37) 墙体。
+      runBlueprintBuild(state, bp);
+      expect(destroyWall).toHaveBeenCalledTimes(1);
+      expect(created).toEqual([]);
+
+      // 墙体拆除后的下一 tick 在 (37,37) 放置 Rampart 工地。
+      allAtTile.pop();
+      runBlueprintBuild(state, bp);
+      expect(created).toEqual([{ x: 37, y: 37, type: STRUCTURE_RAMPART }]);
     } finally {
       vi.unstubAllGlobals();
     }
